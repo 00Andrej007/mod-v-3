@@ -17,7 +17,7 @@ public class Mod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         KeyMapping key = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-            "Giveaway-Menü", InputConstants.Type.KEYSYM,
+            "Giveaway-Menü", 
             InputConstants.UNKNOWN.getValue(), KeyMapping.Category.MISC));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (key.consumeClick()) mc.gui.setScreen(new Menu());
