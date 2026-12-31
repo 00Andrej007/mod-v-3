@@ -67,7 +67,7 @@ public class Menu extends Screen {
             button("Cancel", x + 198, y, 60, () -> { Mod.joinTicks = 0; Mod.playing = Mod.winner = null; Mod.PLAYERS.clear(); });
         } else if (tab == 1) {
             cycle("Profit on screen", "profithud", ONOFF, x, top + 110);
-            button("Reset", x, y, 110, () -> Mod.earned = Mod.spent = 0);
+            button("Reset", x, y, 110, () -> Mod.start = Mod.start < 0 ? -1 : Mod.balance);
         } else if (tab == 2) {
             field("item", "Item", "Item", 0);
             field("minbid", "Minimum bid (e.g. 100K)", "0", 1);
@@ -103,9 +103,9 @@ public class Menu extends Screen {
                 g.text(font, p, x + 16 + (i % 2) * 130, top + 116 + (i++ / 2) * 16, 0xFFFFFFFF);
             }
         } else if (tab == 1) {
-            g.text(font, "Earned: " + Mod.money(Mod.earned), x, top + 40, 0xFF4ADE80);
-            g.text(font, "Spent: " + Mod.money(Mod.spent), x, top + 56, 0xFFF87171);
-            g.text(font, "Profit: " + Mod.money(Mod.earned - Mod.spent), x, top + 76, 0xFFFFD700);
+            g.text(font, "Start: " + (Mod.start < 0 ? "type /bal" : Mod.money(Mod.start)), x, top + 40, 0xFFFFFFFF);
+            g.text(font, "Balance: " + Mod.money(Mod.balance), x, top + 56, 0xFF4ADE80);
+            g.text(font, "Profit: " + Mod.money(Mod.start < 0 ? 0 : Mod.balance - Mod.start), x, top + 76, 0xFFFFD700);
             g.text(font, "Last $ message:", x, top + 144, 0xFFAAAAAA);
             g.text(font, font.plainSubstrByWidth(Mod.lastMoney, 260), x, top + 158, 0xFFFFFFFF);
         }

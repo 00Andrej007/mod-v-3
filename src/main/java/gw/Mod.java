@@ -9,6 +9,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
@@ -27,16 +28,13 @@ public class Mod implements ClientModInitializer {
     static final Map<String, Double> RACE = new HashMap<>();
     static final Map<String, Double> BIDS = new HashMap<>();
     static final Random RANDOM = new Random();
-    static double earned, spent;
+    static double balance, start = -1;
+    private static long balUntil;
     static int mode, joinTicks, auctionTicks, gameTicks, noticeTicks, showTicks, auctionShow;
     static String playing, winner, notice = "", lastMoney = "-";
-    private static String lastKey = "";
-    private static long lastTime;
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("donutgiveaway.properties");
     private static final String SUM = "\\$\\s?([\\d.,]+)\\s?([KMBT]?)";
     private static final Pattern GOT = Pattern.compile("(\\.?\\w{3,16}) (?:has )?(?:paid|sent) you " + SUM, Pattern.CASE_INSENSITIVE);
-    private static final Pattern OUT = Pattern.compile("you (?:have )?(?:paid|sent) \\.?\\w{3,16} " + SUM, Pattern.CASE_INSENSITIVE);
-    private static final Pattern SOLD = Pattern.compile("(?:sold.*?|^\\+\\s?)" + SUM, Pattern.CASE_INSENSITIVE);
 
     static String get(String key, String fallback) { return CONFIG.getProperty(key, fallback); }
 
@@ -115,20 +113,20 @@ public class Mod implements ClientModInitializer {
         if (!overlay) join(text);
         if (!text.contains("$") || text.matches(".*\\w\\s*[:»]\\s.*")) return;
         lastMoney = text;
-        Matcher in = GOT.matcher(text), out = OUT.matcher(text), sold = SOLD.matcher(text);
+        Matcher bal = Pattern.compile(SUM, Pattern.CASE_INSENSITIVE).matcher(text);
+        if (System.currentTimeMillis() < balUntil && bal.find()) {
+            balance = amount(bal.group(1), bal.group(2));
+            if (start < 0) start = balance;
+            balUntil = 0;
+            return;
+        }
+        Matcher in = GOT.matcher(text);
         if (in.find()) {
             double v = amount(in.group(2), in.group(3));
-            earned += v;
             if (auctionTicks > 0 && v >= number("minbid", "0")) {
                 BIDS.merge(in.group(1), v, Double::sum);
                 sound(1.2f);
             }
-        } else if (out.find()) spent += amount(out.group(1), out.group(2));
-        else if (sold.find()) {
-            String key = sold.group(1) + sold.group(2);
-            long now = System.currentTimeMillis();
-            if (!key.equals(lastKey) || now - lastTime > 1500) earned += amount(sold.group(1), sold.group(2));
-            lastKey = key; lastTime = now;
         }
     }
 
@@ -201,7 +199,7 @@ public class Mod implements ClientModInitializer {
         if (!lines.isEmpty()) panel(g, place, 190, lines, faces);
         if (get("profithud", "On").equals("On"))
             panel(g, get("profitpos", "Top left"), 110,
-                List.of("Profit: " + money(earned - spent), "Earned: " + money(earned), "Spent: " + money(spent)), List.of());
+                start < 0 ? List.of("Profit: type /bal") : List.of("Profit: " + money(balance - start), "Balance: " + money(balance)), List.of());
     }
 
     @Override
@@ -215,6 +213,9 @@ public class Mod implements ClientModInitializer {
         });
         ClientReceiveMessageEvents.GAME.register((msg, overlay) -> read(msg.getString(), overlay));
         ClientReceiveMessageEvents.CHAT.register((msg, signed, sender, params, time) -> read(msg.getString(), false));
+        ClientSendMessageEvents.COMMAND.register(command -> {
+            if (command.trim().matches("(?i)bal|balance|money")) balUntil = System.currentTimeMillis() + 5000;
+        });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("donutgiveaway", "hud"), (g, delta) -> hud(g));
     }
 }
