@@ -21,6 +21,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
@@ -51,6 +52,10 @@ public class Mod implements ClientModInitializer {
     private static final Map<String, Integer> OUT = new HashMap<>();
     private static final List<String> SLOTS = new ArrayList<>();
     private static int wheelWinner;
+    private static boolean testing;
+    // Minecraft's default characters and the number of their skin
+    private static final List<String> CAST = List.of("Steve", "Alex", "Ari", "Efe", "Kai", "Makena", "Noor", "Sunny", "Zuri");
+    private static final int[] CAST_SKIN = {15, 0, 10, 11, 12, 13, 14, 16, 17};
     private static String lastOut = "";
     private static final int[] PARTY = {0xFFE74C3C, 0xFF3498DB, 0xFF2ECC71, 0xFF9B59B6, 0xFFE67E22, 0xFF1ABC9C};
     private static int boxX, boxY, boxW, boxH;
@@ -232,7 +237,15 @@ public class Mod implements ClientModInitializer {
         g.pose().popMatrix();
     }
 
+    static void testRun() {
+        if (joinTicks > 0) return; // do not throw out real players
+        testing = true;
+        PLAYERS.clear(); PLAYERS.addAll(CAST);
+        startGame();
+    }
+
     static void startGiveaway() {
+        testing = false;
         PLAYERS.clear(); ALIVE.clear(); playing = winner = null; showTicks = 0;
         notice = ""; noticeTicks = 0;
         joinTicks = Math.max(5, (int) number("jointime", "30")) * 20;
@@ -349,9 +362,11 @@ public class Mod implements ClientModInitializer {
 
     // loads the real skin by name, even if the player is not in the tab list
     static void face(GuiGraphicsExtractor g, String name, int x, int y, int size) {
-        var skin = Minecraft.getInstance().playerSkinRenderCache()
-            .getOrDefault(ResolvableProfile.createUnresolved(name))
-            .playerSkin();
+        int cast = testing ? CAST.indexOf(name) : -1;
+        var skin = cast >= 0 ? DefaultPlayerSkin.get(new UUID(0, CAST_SKIN[cast]))
+            : Minecraft.getInstance().playerSkinRenderCache()
+                .getOrDefault(ResolvableProfile.createUnresolved(name))
+                .playerSkin();
         PlayerFaceExtractor.extractRenderState(g, skin, x, y, size);
     }
 
