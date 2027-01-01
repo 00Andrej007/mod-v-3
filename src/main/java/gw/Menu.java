@@ -113,6 +113,7 @@ public class Menu extends Screen {
             button("-20s", x + 154, top + 96, 46, () -> {
                 if (Mod.joinTicks > 0) Mod.joinTicks = Math.max(1, Mod.joinTicks - 400);
             });
+            button("Test run", x + 204, top + 96, 60, () -> { Mod.testRun(); minecraft.gui.setScreen(null); });
             button("Open giveaway", x, y, 110, Mod::startGiveaway);
             button("Start now", x + 114, y, 80, () -> { Mod.startGame(); minecraft.gui.setScreen(null); });
             button("Cancel", x + 198, y, 60, () -> { Mod.joinTicks = 0; Mod.playing = Mod.winner = null; Mod.PLAYERS.clear(); });
