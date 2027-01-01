@@ -1,0 +1,307 @@
+package gw;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.regex.*;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
+
+public class Mod implements ClientModInitializer {
+    static final String[] GAMES = {"Random", "Race", "Wheel", "Sumo"};
+    static final Set<String> PLAYERS = new LinkedHashSet<>();
+    static final Properties CONFIG = new Properties();
+    static final List<String> ALIVE = new ArrayList<>();
+    static final Map<String, Double> RACE = new HashMap<>();
+    static final Map<String, Double> BIDS = new HashMap<>();
+    static final Random RANDOM = new Random();
+    static double balance, start = -1;
+    private static int animTicks, animLength, animTier;
+    private static String animText = "";
+    private static long balUntil;
+    static int mode, joinTicks, auctionTicks, gameTicks, noticeTicks, showTicks, auctionShow;
+    static String playing, winner, notice = "", lastMoney = "-";
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("donutgiveaway.properties");
+    private static final String SUM = "\\$\\s?([\\d.,]+)\\s?([KMBT]?)";
+    private static final Pattern GOT = Pattern.compile("(\\.?\\w{3,16}) (?:has )?(?:paid|sent) you " + SUM, Pattern.CASE_INSENSITIVE);
+
+    static String get(String key, String fallback) { return CONFIG.getProperty(key, fallback); }
+
+    static void set(String key, String value) {
+        CONFIG.setProperty(key, value);
+        try (Writer w = Files.newBufferedWriter(FILE)) { CONFIG.store(w, null); } catch (IOException ignored) { }
+    }
+
+    static double amount(String number, String unit) {
+        try {
+            double v = Double.parseDouble(number.replace(",", "").replaceAll("\\.$", ""));
+            return v * Math.pow(1000, unit.isEmpty() ? 0 : "KMBT".indexOf(unit.toUpperCase()) + 1);
+        } catch (NumberFormatException e) { return 0; }
+    }
+
+    static double number(String key, String fallback) {
+        Matcher m = Pattern.compile("([\\d.,]+)\\s?([KMBTkmbt]?)").matcher(get(key, fallback));
+        return m.find() ? amount(m.group(1), m.group(2)) : 0;
+    }
+
+    static String money(double v) {
+        String[] units = {"", "K", "M", "B", "T"};
+        int i = 0;
+        while (Math.abs(v) >= 1000 && i < 4) { v /= 1000; i++; }
+        return "$" + Math.round(v * 100) / 100.0 + units[i];
+    }
+
+    static void sound(float pitch) {
+        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, pitch));
+    }
+
+    static String itemName(Item item) {
+        StringBuilder name = new StringBuilder();
+        for (String w : BuiltInRegistries.ITEM.getKey(item).getPath().split("_"))
+            name.append(name.length() == 0 ? "" : " ").append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+        return name.toString();
+    }
+
+    static Item item(String id) {
+        Identifier key = Identifier.tryParse(id);
+        return key == null ? Items.AIR : BuiltInRegistries.ITEM.getValue(key);
+    }
+
+    static void animate(String player, double v) {
+        double min = Math.max(1, number("animmin", "1M"));
+        if (v < min) return;
+        int tier = v >= min * 100 ? 3 : v >= min * 10 ? 2 : 1;
+        if (animTicks > 0 && tier < animTier) return;
+        animTier = tier;
+        animTicks = animLength = 40 + tier * 40;
+        animText = player + " paid you " + money(v) + "!";
+        sound(0.8f + tier * 0.3f);
+    }
+
+    private static void animation(GuiGraphicsExtractor g) {
+        if (animTicks <= 0) return;
+        int age = animLength - animTicks, w = g.guiWidth(), h = g.guiHeight();
+        if (animTier == 3 && age < 20) g.fill(0, 0, w, h, ((100 - age * 5) << 24) | 0xFFD700);
+        Random r = new Random(7);
+        int count = animTier == 1 ? 20 : animTier == 2 ? 60 : 150;
+        ItemStack[] drops = {new ItemStack(Items.GOLD_NUGGET), new ItemStack(Items.GOLD_INGOT), new ItemStack(Items.DIAMOND), new ItemStack(Items.EMERALD)};
+        for (int i = 0; i < count; i++) {
+            int x = r.nextInt(Math.max(1, w - 16));
+            int y = -20 - r.nextInt(h) + age * (4 + r.nextInt(5));
+            if (y < h) g.item(drops[r.nextInt(animTier + 1)], x, y);
+        }
+        int[] colors = {0xFFFF5555, 0xFF55FF55, 0xFF55FFFF, 0xFFFF55FF, 0xFFFFD700};
+        int bursts = animTier == 1 ? 0 : animTier == 2 ? 4 : 10;
+        for (int b = 0; b < bursts; b++) {
+            int cx = w / 8 + r.nextInt(Math.max(1, w * 3 / 4)), cy = h / 8 + r.nextInt(Math.max(1, h / 2));
+            int t = age - b * 12;
+            if (t < 0 || t > 30) continue;
+            for (int i = 0; i < 24; i++) {
+                double a = Math.PI * 2 * i / 24;
+                int px = cx + (int) (Math.cos(a) * t * 2.5), py = cy + (int) (Math.sin(a) * t * 2.5) + t * t / 40;
+                g.fill(px, py, px + 3, py + 3, colors[b % colors.length]);
+            }
+        }
+        float s = 1 + animTier * 0.5f;
+        var font = Minecraft.getInstance().font;
+        g.pose().pushMatrix();
+        g.pose().translate(w / 2f, h / 4f);
+        g.pose().scale(s, s);
+        g.text(font, animText, -font.width(animText) / 2, 0, colors[animTier == 3 ? (age / 3) % colors.length : 4]);
+        g.pose().popMatrix();
+    }
+
+    static void startGiveaway() {
+        PLAYERS.clear(); ALIVE.clear(); playing = winner = null; showTicks = 0;
+        notice = ""; noticeTicks = 0;
+        joinTicks = Math.max(5, (int) number("jointime", "30")) * 20;
+    }
+
+    static void startGame() {
+        joinTicks = 0;
+        if (PLAYERS.isEmpty()) return;
+        playing = GAMES[mode == 0 ? 1 + RANDOM.nextInt(GAMES.length - 1) : mode];
+        winner = null; gameTicks = 0; showTicks = 0;
+        ALIVE.clear(); ALIVE.addAll(PLAYERS); RACE.clear();
+    }
+
+    static void startAuction() {
+        BIDS.clear(); auctionShow = 0;
+        auctionTicks = Math.max(5, (int) number("auctiontime", "60")) * 20;
+    }
+
+    static List<Map.Entry<String, Double>> top() {
+        List<Map.Entry<String, Double>> list = new ArrayList<>(BIDS.entrySet());
+        list.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
+        return list.subList(0, Math.min(3, list.size()));
+    }
+
+    private static void tick() {
+        if (noticeTicks > 0) noticeTicks--;
+        if (animTicks > 0) {
+            animTicks--;
+            if (animTier == 3 && animTicks % 20 == 0) sound(1.4f);
+        }
+        if (auctionShow > 0) auctionShow--;
+        if (showTicks > 0 && --showTicks == 0) { playing = winner = null; }
+        if (joinTicks > 0 && --joinTicks == 0) startGame();
+        if (auctionTicks > 0 && --auctionTicks == 0) { auctionShow = 300; sound(0.6f); }
+        if (playing == null || winner != null || ALIVE.isEmpty()) return;
+        gameTicks++;
+        if (playing.equals("Race")) {
+            for (String p : ALIVE)
+                if (RACE.merge(p, RANDOM.nextDouble() * 0.02, Double::sum) >= 1) { winner = p; break; }
+        } else if (playing.equals("Sumo")) {
+            if (ALIVE.size() > 1 && gameTicks % Math.max(2, 100 / PLAYERS.size()) == 0) ALIVE.remove(RANDOM.nextInt(ALIVE.size()));
+            if (ALIVE.size() == 1) winner = ALIVE.get(0);
+        } else if (gameTicks > 80) winner = ALIVE.get(RANDOM.nextInt(ALIVE.size()));
+        if (winner != null) { showTicks = 300; sound(1.6f); }
+    }
+
+    private static void read(String raw, boolean overlay) {
+        String text = raw.replaceAll("§.", "").trim();
+        if (!overlay) join(text);
+        if (!text.contains("$") || text.matches(".*\\w\\s*[:»]\\s.*")) return;
+        lastMoney = text;
+        Matcher bal = Pattern.compile(SUM, Pattern.CASE_INSENSITIVE).matcher(text);
+        if (System.currentTimeMillis() < balUntil && bal.find()) {
+            balance = amount(bal.group(1), bal.group(2));
+            if (start < 0) start = balance;
+            balUntil = 0;
+            return;
+        }
+        Matcher in = GOT.matcher(text);
+        if (in.find()) {
+            double v = amount(in.group(2), in.group(3));
+            if (get("anim", "On").equals("On")) animate(in.group(1), v);
+            if (auctionTicks > 0 && v >= number("minbid", "0")) {
+                BIDS.merge(in.group(1), v, Double::sum);
+                sound(1.2f);
+            }
+        }
+    }
+
+    // "!join Name" or just "!join" (then the sender's name is used)
+    private static void join(String text) {
+        if (joinTicks == 0) return;
+        String cmd = get("command", "!join").trim();
+        Matcher m = Pattern.compile(Pattern.quote(cmd) + "(?:\\s+(\\.?\\w{3,16}))?\\s*$", Pattern.CASE_INSENSITIVE).matcher(text);
+        if (!m.find()) return;
+        String name = m.group(1);
+        if (name == null) {
+            Matcher sender = Pattern.compile("(\\.?\\w{3,16})[^\\w]*[:»>]\\s*$").matcher(text.substring(0, m.start()));
+            if (sender.find()) name = sender.group(1);
+        }
+        if (name == null || name.equalsIgnoreCase("IGN")) return;
+        if (PLAYERS.add(name)) {
+            notice = name + " joined!";
+            noticeTicks = 60;
+            sound(1.0f);
+        }
+    }
+
+    static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
+        int[] inset = {5, 3, 2, 1, 1};
+        for (int i = 0; i < 5; i++) {
+            g.fill(x + inset[i], y + i, x + w - inset[i], y + i + 1, color);
+            g.fill(x + inset[i], y + h - i - 1, x + w - inset[i], y + h - i, color);
+        }
+        g.fill(x, y + 5, x + w, y + h - 5, color);
+    }
+
+    // loads the real skin by name, even if the player is not in the tab list
+    static void face(GuiGraphicsExtractor g, String name, int x, int y, int size) {
+        var skin = Minecraft.getInstance().playerSkinRenderCache()
+            .getOrDefault(ResolvableProfile.createUnresolved(name))
+            .playerSkin();
+        PlayerFaceExtractor.extractRenderState(g, skin, x, y, size);
+    }
+
+    private static void panel(GuiGraphicsExtractor g, String place, int w, List<String> lines, List<String> faces) {
+        float s = (float) Math.max(0.5, Math.min(2, number("scale", "1")));
+        int h = lines.size() * 16 + 8;
+        int sw = (int) (g.guiWidth() / s), sh = (int) (g.guiHeight() / s);
+        int x = place.endsWith("left") || place.equals("Left") ? 6 : place.endsWith("right") || place.equals("Right") ? sw - w - 6 : (sw - w) / 2;
+        int y = place.startsWith("Bottom") ? sh - h - 40 : place.equals("Left") || place.equals("Right") ? (sh - h) / 2 : 6;
+        g.pose().pushMatrix();
+        g.pose().scale(s, s);
+        box(g, x, y, w, h, 0xC0101820);
+        for (int i = 0; i < lines.size(); i++) {
+            String name = i < faces.size() ? faces.get(i) : "";
+            if (name.startsWith("#")) g.item(new ItemStack(item(name.substring(1))), x + 4, y + 3 + i * 16);
+            else if (!name.isEmpty()) face(g, name, x + 6, y + 5 + i * 16, 12);
+            g.text(Minecraft.getInstance().font, lines.get(i), x + (name.isEmpty() ? 8 : 22), y + 7 + i * 16, i == 0 ? 0xFFFFD700 : 0xFFFFFFFF);
+        }
+        g.pose().popMatrix();
+    }
+
+    private static void hud(GuiGraphicsExtractor g) {
+        List<String> lines = new ArrayList<>(), faces = new ArrayList<>(List.of(""));
+        String place = get("eventpos", "Top");
+        if (auctionTicks > 0 || auctionShow > 0) {
+            lines.add("AUCTION: " + get("item", "Item") + (auctionTicks > 0 ? "  " + auctionTicks / 20 + "s" : "  ENDED"));
+            String id = get("itemid", "");
+            if (!id.isEmpty()) {
+                faces.set(0, "#" + id);
+                if (number("value:" + id, "0") > 0) { lines.add("Value: " + money(number("value:" + id, "0"))); faces.add(""); }
+            }
+            for (var e : top()) { lines.add(e.getKey() + "  " + money(e.getValue())); faces.add(e.getKey()); }
+            if (BIDS.isEmpty()) lines.add("Min bid: " + money(number("minbid", "0")));
+        } else if (playing != null) {
+            lines.add(winner != null ? "Winner: " + winner : playing + " running ...");
+            if (playing.equals("Wheel")) {
+                String shown = winner != null ? winner : ALIVE.get((gameTicks / 3) % ALIVE.size());
+                lines.add(shown); faces.add(shown);
+            } else for (String p : ALIVE.subList(0, Math.min(6, ALIVE.size()))) {
+                lines.add(p + (playing.equals("Race") ? "  " + (int) Math.min(100, RACE.getOrDefault(p, 0.0) * 100) + "%" : ""));
+                faces.add(p);
+            }
+        } else if (joinTicks > 0) {
+            lines.add("GIVEAWAY starts in " + joinTicks / 20 + "s");
+            lines.add("Type " + get("command", "!join") + " IGN to join (" + PLAYERS.size() + ")");
+            if (noticeTicks > 0) lines.add(notice);
+            if (!get("twitch", "").isEmpty()) lines.add("Twitch: " + get("twitch", ""));
+            if (!get("youtube", "").isEmpty()) lines.add("YouTube: " + get("youtube", ""));
+        }
+        if (!lines.isEmpty()) panel(g, place, 190, lines, faces);
+        if (get("profithud", "On").equals("On"))
+            panel(g, get("profitpos", "Top left"), 110,
+                start < 0 ? List.of("Profit: type /bal") : List.of("Profit: " + money(balance - start), "Balance: " + money(balance)), List.of());
+        animation(g);
+    }
+
+    @Override
+    public void onInitializeClient() {
+        try (Reader r = Files.newBufferedReader(FILE)) { CONFIG.load(r); } catch (IOException ignored) { }
+        KeyMapping key = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "Giveaway Menu", InputConstants.UNKNOWN.getValue(), KeyMapping.Category.MISC));
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            tick();
+            while (key.consumeClick()) mc.gui.setScreen(new Menu());
+        });
+        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> read(msg.getString(), overlay));
+        ClientReceiveMessageEvents.CHAT.register((msg, signed, sender, params, time) -> read(msg.getString(), false));
+        ClientSendMessageEvents.COMMAND.register(command -> {
+            if (command.trim().matches("(?i)bal|balance|money")) balUntil = System.currentTimeMillis() + 5000;
+        });
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("donutgiveaway", "hud"), (g, delta) -> hud(g));
+    }
+}
