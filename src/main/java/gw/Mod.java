@@ -339,7 +339,8 @@ public class Mod implements ClientModInitializer {
         } else if (joinTicks > 0) {
             lines.add("GIVEAWAY starts in " + joinTicks / 20 + "s");
             lines.add("Type " + get("command", "!join") + " IGN to join (" + PLAYERS.size() + ")");
-            lines.add(twitchStatus);
+                        if (!twitchStatus.contains("connected to")) lines.add(twitchStatus);
+            if (number("prize", "0") > 0) lines.add("Prize: " + money(number("prize", "0")));
             if (noticeTicks > 0) lines.add(notice);
             if (!get("twitch", "").isEmpty()) lines.add("Twitch: " + get("twitch", ""));
             if (!get("youtube", "").isEmpty()) lines.add("YouTube: " + get("youtube", ""));
