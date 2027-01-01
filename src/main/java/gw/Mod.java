@@ -2,6 +2,9 @@ package gw;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import java.io.*;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.SSLSocketFactory;
 import java.nio.file.*;
 import java.util.*;
 import java.util.regex.*;
@@ -42,6 +45,68 @@ public class Mod implements ClientModInitializer {
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("donutgiveaway.properties");
     private static final String SUM = "\\$\\s?([\\d.,]+)\\s?([KMBT]?)";
     private static final Pattern GOT = Pattern.compile("(\\.?\\w{3,16}) (?:has )?(?:paid|sent) you " + SUM, Pattern.CASE_INSENSITIVE);
+
+    static volatile String twitchStatus = "";
+    private static volatile Socket twitch;
+
+    // reads the Twitch chat anonymously (no password or token needed)
+    private static void startTwitch() {
+        stopTwitch();
+        String channel = get("twitch", "").trim().toLowerCase(Locale.ROOT).replaceAll("/+$", "");
+        channel = channel.substring(channel.lastIndexOf('/') + 1).replaceAll("[^a-z0-9_]", "");
+        if (channel.isEmpty()) { twitchStatus = "Twitch: enter your name in the menu"; return; }
+        String name = channel;
+        twitchStatus = "Twitch: connecting...";
+        try {
+            Socket socket = SSLSocketFactory.getDefault().createSocket();
+            twitch = socket;
+            Thread thread = new Thread(() -> listen(socket, name), "giveaway-twitch");
+            thread.setDaemon(true);
+            thread.start();
+        } catch (IOException e) { twitchStatus = "Twitch: connection failed"; }
+    }
+
+    private static void listen(Socket socket, String channel) {
+        try (socket) {
+            socket.connect(new java.net.InetSocketAddress("irc.chat.twitch.tv", 6697), 5000);
+            var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            var out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+            out.print("NICK justinfan" + (10000 + new Random().nextInt(80000)) + "\r\n");
+            out.print("JOIN #" + channel + "\r\n");
+            out.flush();
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.startsWith("PING")) { out.print("PONG :tmi.twitch.tv\r\n"); out.flush(); continue; }
+                if (line.contains(" JOIN #") && twitch == socket) twitchStatus = "Twitch: connected to " + channel;
+                int at = line.indexOf(" PRIVMSG #" + channel + " :");
+                if (at < 0) continue;
+                String message = line.substring(line.indexOf(" :", at) + 2);
+                Minecraft.getInstance().execute(() -> { if (twitch == socket) twitchJoin(message); });
+            }
+        } catch (IOException e) {
+            if (twitch == socket) twitchStatus = "Twitch: connection lost";
+        }
+    }
+
+    private static void stopTwitch() {
+        Socket old = twitch;
+        twitch = null;
+        if (old != null) try { old.close(); } catch (IOException ignored) { }
+    }
+
+    private static void twitchJoin(String message) {
+        if (joinTicks == 0) return;
+        String cmd = get("command", "!join").trim();
+        Matcher m = Pattern.compile("^\\s*" + Pattern.quote(cmd) + "\\s+(\\.?\\w{3,16})(?!\\w)", Pattern.CASE_INSENSITIVE).matcher(message);
+        if (m.find()) add(m.group(1));
+    }
+
+    private static void add(String name) {
+        if (name.equalsIgnoreCase("IGN") || !PLAYERS.add(name)) return;
+        notice = name + " joined!";
+        noticeTicks = 60;
+        sound(1.0f);
+    }
 
     static String get(String key, String fallback) { return CONFIG.getProperty(key, fallback); }
 
@@ -133,6 +198,7 @@ public class Mod implements ClientModInitializer {
         PLAYERS.clear(); ALIVE.clear(); playing = winner = null; showTicks = 0;
         notice = ""; noticeTicks = 0;
         joinTicks = Math.max(5, (int) number("jointime", "30")) * 20;
+        startTwitch();
     }
 
     static void startGame() {
@@ -156,6 +222,7 @@ public class Mod implements ClientModInitializer {
 
     private static void tick() {
         if (noticeTicks > 0) noticeTicks--;
+        if (joinTicks == 0 && twitch != null) stopTwitch();
         if (animTicks > 0) {
             animTicks--;
             if (animTier == 3 && animTicks % 20 == 0) sound(1.4f);
@@ -210,12 +277,7 @@ public class Mod implements ClientModInitializer {
             Matcher sender = Pattern.compile("(\\.?\\w{3,16})[^\\w]*[:»>]\\s*$").matcher(text.substring(0, m.start()));
             if (sender.find()) name = sender.group(1);
         }
-        if (name == null || name.equalsIgnoreCase("IGN")) return;
-        if (PLAYERS.add(name)) {
-            notice = name + " joined!";
-            noticeTicks = 60;
-            sound(1.0f);
-        }
+        if (name != null) add(name);
     }
 
     static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
@@ -277,6 +339,7 @@ public class Mod implements ClientModInitializer {
         } else if (joinTicks > 0) {
             lines.add("GIVEAWAY starts in " + joinTicks / 20 + "s");
             lines.add("Type " + get("command", "!join") + " IGN to join (" + PLAYERS.size() + ")");
+            lines.add(twitchStatus);
             if (noticeTicks > 0) lines.add(notice);
             if (!get("twitch", "").isEmpty()) lines.add("Twitch: " + get("twitch", ""));
             if (!get("youtube", "").isEmpty()) lines.add("YouTube: " + get("youtube", ""));
