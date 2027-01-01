@@ -31,7 +31,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 
 public class Mod implements ClientModInitializer {
-    static final String[] GAMES = {"Random", "Race", "Wheel", "Sumo"};
+    static final String[] GAMES = {"Random", "Race", "Wheel", "Sumo", "Bomb", "Lava", "Meteor", "Slots", "Spotlight"};
     static final Set<String> PLAYERS = new LinkedHashSet<>();
     static final Properties CONFIG = new Properties();
     static final List<String> ALIVE = new ArrayList<>();
@@ -51,6 +51,7 @@ public class Mod implements ClientModInitializer {
     private static final Map<String, Integer> OUT = new HashMap<>();
     private static final List<String> SLOTS = new ArrayList<>();
     private static int wheelWinner;
+    private static String lastOut = "";
     private static final int[] PARTY = {0xFFE74C3C, 0xFF3498DB, 0xFF2ECC71, 0xFF9B59B6, 0xFFE67E22, 0xFF1ABC9C};
     private static int boxX, boxY, boxW, boxH;
     private static double grabX, grabY;
@@ -243,7 +244,7 @@ public class Mod implements ClientModInitializer {
         if (PLAYERS.isEmpty()) return;
         playing = GAMES[mode == 0 ? 1 + RANDOM.nextInt(GAMES.length - 1) : mode];
         winner = null; gameTicks = 0; showTicks = 0;
-        ALIVE.clear(); ALIVE.addAll(PLAYERS); RACE.clear(); OUT.clear();
+        ALIVE.clear(); ALIVE.addAll(PLAYERS); RACE.clear(); OUT.clear(); lastOut = "";
         // pick the wheel result now so the wheel can stop exactly on it
         SLOTS.clear(); SLOTS.addAll(PLAYERS);
         String lucky = SLOTS.get(RANDOM.nextInt(SLOTS.size()));
@@ -287,6 +288,14 @@ public class Mod implements ClientModInitializer {
         } else if (playing.equals("Sumo")) {
             if (ALIVE.size() > 1 && gameTicks % Math.max(3, 160 / PLAYERS.size()) == 0)
                 OUT.put(ALIVE.remove(RANDOM.nextInt(ALIVE.size())), gameTicks);
+            if (ALIVE.size() == 1) winner = ALIVE.get(0);
+        } else if (playing.equals("Bomb") || playing.equals("Lava") || playing.equals("Meteor")) {
+            if (ALIVE.size() > 1 && gameTicks % Math.max(6, 160 / PLAYERS.size()) == 0) {
+                int hit = playing.equals("Bomb") ? (gameTicks / 4) % Math.min(16, ALIVE.size()) : RANDOM.nextInt(ALIVE.size());
+                lastOut = ALIVE.remove(hit);
+                OUT.put(lastOut, gameTicks);
+                sound(0.5f);
+            }
             if (ALIVE.size() == 1) winner = ALIVE.get(0);
         } else if (gameTicks >= 120) winner = SLOTS.get(wheelWinner);
         if (winner != null) { showTicks = 300; sound(1.6f); }
@@ -389,7 +398,11 @@ public class Mod implements ClientModInitializer {
         if (number("prize", "0") > 0) center(g, "Prize: " + money(number("prize", "0")), cx, y + 20, 0xFF4ADE80);
         if (playing.equals("Wheel")) wheel(g, cx, cy);
         else if (playing.equals("Race")) race(g, x, y + 36, w);
-        else sumo(g, cx, cy);
+        else if (playing.equals("Sumo")) sumo(g, cx, cy);
+        else if (playing.equals("Bomb")) bomb(g, cx, cy);
+        else if (playing.equals("Slots")) slots(g, cx, cy);
+        else if (playing.equals("Spotlight")) spotlight(g, cx, y + 50);
+        else fall(g, cx, y + 44);
     }
 
     private static void wheel(GuiGraphicsExtractor g, int cx, int cy) {
@@ -456,6 +469,80 @@ public class Mod implements ClientModInitializer {
             int px = cx + (int) (Math.cos(a) * r) - size / 2, py = cy + (int) (Math.sin(a) * r) - size / 2;
             if (out != null) py -= (int) (Math.sin(age / 16.0 * Math.PI) * 20);
             face(g, p, px, py, size);
+        }
+    }
+
+    private static void bomb(GuiGraphicsExtractor g, int cx, int cy) {
+        int n = Math.min(16, ALIVE.size());
+        int holder = (gameTicks / 4) % n;
+        for (int i = 0; i < n; i++) {
+            double a = Math.PI * 2 * i / n - Math.PI / 2;
+            int px = cx + (int) (Math.cos(a) * 66), py = cy + (int) (Math.sin(a) * 66);
+            if (i == holder && winner == null) disc(g, px, py, 13, (gameTicks / 2) % 2 == 0 ? 0xFFFF3333 : 0xFFFFAA00);
+            face(g, ALIVE.get(i), px - 8, py - 8, 16);
+        }
+        if (winner != null) { face(g, winner, cx - 16, cy - 16, 32); return; }
+        double a = Math.PI * 2 * holder / n - Math.PI / 2;
+        int bx = cx + (int) (Math.cos(a) * 42), by = cy + (int) (Math.sin(a) * 42);
+        disc(g, bx, by, 8, 0xFF000000);
+        g.fill(bx + 3, by - 12, bx + 5, by - 7, 0xFFC9A66B);
+        g.fill(bx + 2, by - 15, bx + 6, by - 12, 0xFFFFD700);
+        if (!lastOut.isEmpty()) center(g, "BOOM " + lastOut, cx, cy - 4, 0xFFFF5555);
+    }
+
+    private static void slots(GuiGraphicsExtractor g, int cx, int cy) {
+        int n = SLOTS.size();
+        for (int reel = 0; reel < 3; reel++) {
+            int x = cx - 85 + reel * 60;
+            box(g, x, cy - 62, 50, 124, 0xFF333A44);
+            g.fill(x + 2, cy - 20, x + 48, cy + 20, 0xFFB8860B);
+            double left = winner != null ? 0 : Math.max(0, 1 - gameTicks / (60.0 + reel * 30));
+            double index = wheelWinner + Math.pow(left, 3) * (25 + reel * 10);
+            int base = (int) Math.floor(index);
+            for (int k = -1; k <= 2; k++) {
+                int py = cy - 16 + (int) ((k - (index - base)) * 40);
+                if (py >= cy - 60 && py <= cy + 28) face(g, SLOTS.get(Math.floorMod(base + k, n)), x + 9, py, 32);
+            }
+        }
+    }
+
+    private static void spotlight(GuiGraphicsExtractor g, int cx, int y) {
+        int n = SLOTS.size();
+        double done = winner != null ? 1 : Math.min(1, gameTicks / 120.0);
+        int lit = (int) Math.round((1 - Math.pow(1 - done, 3)) * (n * 4 + wheelWinner)) % n;
+        for (int i = 0; i < n; i++) {
+            int px = cx - 110 + (i % 4) * 58, py = y + (i / 4) * 38;
+            box(g, px, py, 46, 34, i == lit ? 0xFFFFD700 : 0xFF333A44);
+            face(g, SLOTS.get(i), px + 10, py + 4, 26);
+        }
+    }
+
+    // Lava: players drop into the lava. Meteor: meteors hit them.
+    private static void fall(GuiGraphicsExtractor g, int cx, int y) {
+        boolean lava = playing.equals("Lava");
+        List<String> shown = new ArrayList<>(PLAYERS.size() > 32 ? ALIVE.subList(0, Math.min(32, ALIVE.size())) : PLAYERS);
+        if (lava) {
+            g.fill(cx - 124, y + 148, cx + 124, y + 162, 0xFFE25822);
+            for (int x = cx - 124; x < cx + 120; x += 8)
+                g.fill(x, y + 145 + ((x / 8 + gameTicks / 5) & 1) * 2, x + 8, y + 150, 0xFFFF9A1F);
+        }
+        for (int i = 0; i < shown.size(); i++) {
+            String p = shown.get(i);
+            int px = cx - 118 + (i % 8) * 30, py = y + (i / 8) * 36;
+            Integer out = OUT.get(p);
+            int age = out == null ? 0 : gameTicks - out;
+            if (out == null) {
+                g.fill(px - 1, py + 20, px + 21, py + 24, lava ? 0xFF8B5A2B : 0xFF3CA55C);
+                face(g, p, px, py, 20);
+            } else if (lava) {
+                int down = py + age * age;
+                if (down < y + 140) face(g, p, px, down, 20);
+            } else if (age < 10) {
+                face(g, p, px, py, 20);
+                disc(g, px + 10 + (10 - age) * 4, py + 10 - (10 - age) * 8, 6, 0xFFFF6A00);
+            } else if (age < 20) {
+                disc(g, px + 10, py + 10, age - 6, 0xFFFFAA00);
+            }
         }
     }
 
