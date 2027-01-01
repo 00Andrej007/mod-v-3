@@ -329,6 +329,7 @@ public class Mod implements ClientModInitializer {
             if (BIDS.isEmpty()) lines.add("Min bid: " + money(number("minbid", "0")));
         } else if (playing != null) {
             lines.add(winner != null ? "Winner: " + winner : playing + " running ...");
+            if (number("prize", "0") > 0) { lines.add("Prize: " + money(number("prize", "0"))); faces.add(""); }
             if (playing.equals("Wheel")) {
                 String shown = winner != null ? winner : ALIVE.get((gameTicks / 3) % ALIVE.size());
                 lines.add(shown); faces.add(shown);
@@ -339,7 +340,7 @@ public class Mod implements ClientModInitializer {
         } else if (joinTicks > 0) {
             lines.add("GIVEAWAY starts in " + joinTicks / 20 + "s");
             lines.add("Type " + get("command", "!join") + " IGN to join (" + PLAYERS.size() + ")");
-                        if (!twitchStatus.contains("connected to")) lines.add(twitchStatus);
+            if (!twitchStatus.contains("connected to")) lines.add(twitchStatus);
             if (number("prize", "0") > 0) lines.add("Prize: " + money(number("prize", "0")));
             if (noticeTicks > 0) lines.add(notice);
             if (!get("twitch", "").isEmpty()) lines.add("Twitch: " + get("twitch", ""));
