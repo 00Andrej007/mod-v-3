@@ -14,6 +14,8 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -45,6 +47,14 @@ public class Mod implements ClientModInitializer {
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("donutgiveaway.properties");
     private static final String SUM = "\\$\\s?([\\d.,]+)\\s?([KMBT]?)";
     private static final Pattern GOT = Pattern.compile("(\\.?\\w{3,16}) (?:has )?(?:paid|sent) you " + SUM, Pattern.CASE_INSENSITIVE);
+
+    private static final Map<String, Integer> OUT = new HashMap<>();
+    private static final List<String> SLOTS = new ArrayList<>();
+    private static int wheelWinner;
+    private static final int[] PARTY = {0xFFE74C3C, 0xFF3498DB, 0xFF2ECC71, 0xFF9B59B6, 0xFFE67E22, 0xFF1ABC9C};
+    private static int boxX, boxY, boxW, boxH;
+    private static double grabX, grabY;
+    private static boolean dragging;
 
     static volatile String twitchStatus = "";
     private static volatile Socket twitch;
@@ -106,6 +116,33 @@ public class Mod implements ClientModInitializer {
         notice = name + " joined!";
         noticeTicks = 60;
         sound(1.0f);
+    }
+
+    // drag the giveaway box with the mouse while the timer is running
+    private static boolean press(double mx, double my) {
+        if (joinTicks == 0 || mx < boxX || mx > boxX + boxW || my < boxY || my > boxY + boxH) return false;
+        grabX = mx - boxX; grabY = my - boxY;
+        return dragging = true;
+    }
+
+    private static boolean drag(double mx, double my) {
+        if (!dragging) return false;
+        double s = Math.max(0.5, Math.min(2, number("scale", "1")));
+        CONFIG.setProperty("dragx", String.valueOf((int) Math.max(0, (mx - grabX) / s)));
+        CONFIG.setProperty("dragy", String.valueOf((int) Math.max(0, (my - grabY) / s)));
+        return true;
+    }
+
+    private static boolean release() {
+        if (!dragging) return false;
+        dragging = false;
+        if (CONFIG.containsKey("dragx")) set("dragx", get("dragx", "0"));
+        return true;
+    }
+
+    static void resetPosition() {
+        CONFIG.remove("dragx"); CONFIG.remove("dragy");
+        set("eventpos", get("eventpos", "Top"));
     }
 
     static String get(String key, String fallback) { return CONFIG.getProperty(key, fallback); }
@@ -206,7 +243,17 @@ public class Mod implements ClientModInitializer {
         if (PLAYERS.isEmpty()) return;
         playing = GAMES[mode == 0 ? 1 + RANDOM.nextInt(GAMES.length - 1) : mode];
         winner = null; gameTicks = 0; showTicks = 0;
-        ALIVE.clear(); ALIVE.addAll(PLAYERS); RACE.clear();
+        ALIVE.clear(); ALIVE.addAll(PLAYERS); RACE.clear(); OUT.clear();
+        // pick the wheel result now so the wheel can stop exactly on it
+        SLOTS.clear(); SLOTS.addAll(PLAYERS);
+        String lucky = SLOTS.get(RANDOM.nextInt(SLOTS.size()));
+        if (SLOTS.size() > 16) {
+            Collections.shuffle(SLOTS, RANDOM);
+            SLOTS.remove(lucky);
+            SLOTS.subList(15, SLOTS.size()).clear();
+            SLOTS.add(RANDOM.nextInt(16), lucky);
+        }
+        wheelWinner = SLOTS.indexOf(lucky);
     }
 
     static void startAuction() {
@@ -231,15 +278,17 @@ public class Mod implements ClientModInitializer {
         if (showTicks > 0 && --showTicks == 0) { playing = winner = null; }
         if (joinTicks > 0 && --joinTicks == 0) startGame();
         if (auctionTicks > 0 && --auctionTicks == 0) { auctionShow = 300; sound(0.6f); }
+        if (playing != null && winner != null) gameTicks++; // lets the last animation finish
         if (playing == null || winner != null || ALIVE.isEmpty()) return;
         gameTicks++;
         if (playing.equals("Race")) {
             for (String p : ALIVE)
                 if (RACE.merge(p, RANDOM.nextDouble() * 0.02, Double::sum) >= 1) { winner = p; break; }
         } else if (playing.equals("Sumo")) {
-            if (ALIVE.size() > 1 && gameTicks % Math.max(2, 100 / PLAYERS.size()) == 0) ALIVE.remove(RANDOM.nextInt(ALIVE.size()));
+            if (ALIVE.size() > 1 && gameTicks % Math.max(3, 160 / PLAYERS.size()) == 0)
+                OUT.put(ALIVE.remove(RANDOM.nextInt(ALIVE.size())), gameTicks);
             if (ALIVE.size() == 1) winner = ALIVE.get(0);
-        } else if (gameTicks > 80) winner = ALIVE.get(RANDOM.nextInt(ALIVE.size()));
+        } else if (gameTicks >= 120) winner = SLOTS.get(wheelWinner);
         if (winner != null) { showTicks = 300; sound(1.6f); }
     }
 
@@ -303,6 +352,12 @@ public class Mod implements ClientModInitializer {
         int sw = (int) (g.guiWidth() / s), sh = (int) (g.guiHeight() / s);
         int x = place.endsWith("left") || place.equals("Left") ? 6 : place.endsWith("right") || place.equals("Right") ? sw - w - 6 : (sw - w) / 2;
         int y = place.startsWith("Bottom") ? sh - h - 40 : place.equals("Left") || place.equals("Right") ? (sh - h) / 2 : 6;
+        boolean giveaway = lines.get(0).startsWith("GIVEAWAY") || lines.get(0).startsWith("Winner") || lines.get(0).endsWith("running ...");
+        if (giveaway && CONFIG.containsKey("dragx")) {
+            x = Math.max(0, Math.min(sw - w, (int) number("dragx", "0")));
+            y = Math.max(0, Math.min(sh - h, (int) number("dragy", "0")));
+        }
+        if (giveaway) { boxX = (int) (x * s); boxY = (int) (y * s); boxW = (int) (w * s); boxH = (int) (h * s); }
         g.pose().pushMatrix();
         g.pose().scale(s, s);
         box(g, x, y, w, h, 0xC0101820);
@@ -313,6 +368,95 @@ public class Mod implements ClientModInitializer {
             g.text(Minecraft.getInstance().font, lines.get(i), x + (name.isEmpty() ? 8 : 22), y + 7 + i * 16, i == 0 ? 0xFFFFD700 : 0xFFFFFFFF);
         }
         g.pose().popMatrix();
+    }
+
+    private static void disc(GuiGraphicsExtractor g, int cx, int cy, int r, int color) {
+        for (int dy = -r; dy <= r; dy++) {
+            int half = (int) Math.sqrt(r * r - dy * dy);
+            g.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
+        }
+    }
+
+    private static void center(GuiGraphicsExtractor g, String text, int cx, int y, int color) {
+        var font = Minecraft.getInstance().font;
+        g.text(font, text, cx - font.width(text) / 2, y, color);
+    }
+
+    private static void arena(GuiGraphicsExtractor g) {
+        int w = 260, h = 210, x = (g.guiWidth() - w) / 2, y = (g.guiHeight() - h) / 2, cx = x + w / 2, cy = y + 118;
+        box(g, x, y, w, h, 0xE0101820);
+        center(g, winner != null ? "WINNER: " + winner : playing.toUpperCase(Locale.ROOT), cx, y + 8, 0xFFFFD700);
+        if (number("prize", "0") > 0) center(g, "Prize: " + money(number("prize", "0")), cx, y + 20, 0xFF4ADE80);
+        if (playing.equals("Wheel")) wheel(g, cx, cy);
+        else if (playing.equals("Race")) race(g, x, y + 36, w);
+        else sumo(g, cx, cy);
+    }
+
+    private static void wheel(GuiGraphicsExtractor g, int cx, int cy) {
+        int n = SLOTS.size(), r = 78;
+        double part = Math.PI * 2 / n;
+        double done = winner != null ? 1 : Math.min(1, gameTicks / 120.0);
+        double turn = (Math.PI * 10 - wheelWinner * part) * (1 - Math.pow(1 - done, 3));
+        disc(g, cx, cy, r + 3, 0xFFFFD700);
+        for (int dy = -r; dy <= r; dy += 2) {
+            int half = (int) Math.sqrt(r * r - dy * dy), from = -half, color = 0;
+            for (int dx = -half; dx <= half + 2; dx += 2) {
+                double a = Math.atan2(dy, dx) + Math.PI / 2 - turn + part / 2;
+                int slot = (int) Math.floor((a % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) / part) % n;
+                int next = dx > half ? 0 : PARTY[(slot == n - 1 && n % PARTY.length == 1) ? 3 : slot % PARTY.length];
+                if (dx == -half) color = next;
+                if (next != color) { g.fill(cx + from, cy + dy, cx + Math.min(dx, half), cy + dy + 2, color); from = dx; color = next; }
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            double a = i * part + turn - Math.PI / 2;
+            face(g, SLOTS.get(i), cx + (int) (Math.cos(a) * 58) - 7, cy + (int) (Math.sin(a) * 58) - 7, 14);
+        }
+        disc(g, cx, cy, 10, 0xFFFFFFFF);
+        for (int i = 0; i < 12; i++) g.fill(cx - 6 + i / 2, cy - r - 8 + i, cx + 7 - i / 2, cy - r - 7 + i, 0xFFFFFFFF);
+        if (winner != null) face(g, winner, cx - 8, cy - 8, 16);
+    }
+
+    private static void race(GuiGraphicsExtractor g, int x, int y, int w) {
+        List<String> runners = new ArrayList<>(ALIVE);
+        if (runners.size() > 8) runners.sort((a, b) -> Double.compare(RACE.getOrDefault(b, 0.0), RACE.getOrDefault(a, 0.0)));
+        int finish = x + w - 16;
+        for (int i = 0; i < Math.min(8, runners.size()); i++) {
+            String p = runners.get(i);
+            int lane = y + i * 21;
+            g.fill(x + 8, lane + 19, x + w - 8, lane + 20, 0xFF555555);
+            for (int k = 0; k < 10; k++) g.fill(finish + (k % 2) * 2, lane + k * 2, finish + (k % 2) * 2 + 2, lane + k * 2 + 2, 0xFFFFFFFF);
+            int px = x + 10 + (int) (Math.min(1, RACE.getOrDefault(p, 0.0)) * (finish - x - 20));
+            int step = winner == null ? (gameTicks / 2 + i) % 2 : 0;
+            face(g, p, px, lane, 10);
+            g.fill(px + 2, lane + 10, px + 8, lane + 15, PARTY[i % PARTY.length]);
+            g.fill(px + 2 - step * 2, lane + 15, px + 4 - step * 2, lane + 19, 0xFFDDDDDD);
+            g.fill(px + 6 + step * 2, lane + 15, px + 8 + step * 2, lane + 19, 0xFFDDDDDD);
+            g.text(Minecraft.getInstance().font, p, px > x + w / 2 ? x + 10 : px + 14, lane + 4, 0xFFFFFFFF);
+        }
+    }
+
+    private static void sumo(GuiGraphicsExtractor g, int cx, int cy) {
+        disc(g, cx, cy, 64, 0xFFFFFFFF);
+        disc(g, cx, cy, 60, 0xFFC9A66B);
+        int i = 0, n = PLAYERS.size();
+        for (String p : PLAYERS) {
+            Integer out = OUT.get(p);
+            int t = out == null ? gameTicks : out;
+            double a = Math.PI * 2 * i / n + t * 0.03;
+            double r = 35 + 14 * Math.sin(t * 0.25 + i * 2);
+            int size = 14, age = out == null ? 0 : gameTicks - out;
+            i++;
+            if (p.equals(winner)) { r = 0; size = 28; }
+            if (out != null) {
+                if (age > 16) continue;
+                r += age * 5;
+                size = Math.max(4, 14 - age / 2);
+            }
+            int px = cx + (int) (Math.cos(a) * r) - size / 2, py = cy + (int) (Math.sin(a) * r) - size / 2;
+            if (out != null) py -= (int) (Math.sin(age / 16.0 * Math.PI) * 20);
+            face(g, p, px, py, size);
+        }
     }
 
     private static void hud(GuiGraphicsExtractor g) {
@@ -328,15 +472,7 @@ public class Mod implements ClientModInitializer {
             for (var e : top()) { lines.add(e.getKey() + "  " + money(e.getValue())); faces.add(e.getKey()); }
             if (BIDS.isEmpty()) lines.add("Min bid: " + money(number("minbid", "0")));
         } else if (playing != null) {
-            lines.add(winner != null ? "Winner: " + winner : playing + " running ...");
-            if (number("prize", "0") > 0) { lines.add("Prize: " + money(number("prize", "0"))); faces.add(""); }
-            if (playing.equals("Wheel")) {
-                String shown = winner != null ? winner : ALIVE.get((gameTicks / 3) % ALIVE.size());
-                lines.add(shown); faces.add(shown);
-            } else for (String p : ALIVE.subList(0, Math.min(6, ALIVE.size()))) {
-                lines.add(p + (playing.equals("Race") ? "  " + (int) Math.min(100, RACE.getOrDefault(p, 0.0) * 100) + "%" : ""));
-                faces.add(p);
-            }
+            arena(g);
         } else if (joinTicks > 0) {
             lines.add("GIVEAWAY starts in " + joinTicks / 20 + "s");
             lines.add("Type " + get("command", "!join") + " IGN to join (" + PLAYERS.size() + ")");
@@ -366,6 +502,14 @@ public class Mod implements ClientModInitializer {
         ClientReceiveMessageEvents.CHAT.register((msg, signed, sender, params, time) -> read(msg.getString(), false));
         ClientSendMessageEvents.COMMAND.register(command -> {
             if (command.trim().matches("(?i)bal|balance|money")) balUntil = System.currentTimeMillis() + 5000;
+        });
+        ScreenEvents.AFTER_INIT.register((mc, screen, width, height) -> {
+            ScreenMouseEvents.allowMouseClick(screen).register((current, e) -> {
+                boolean onMenu = current instanceof Menu && Math.abs(e.x() - width / 2.0) < 190 && Math.abs(e.y() - height / 2.0) < 115;
+                return onMenu || !press(e.x(), e.y());
+            });
+            ScreenMouseEvents.allowMouseDrag(screen).register((current, e, dx, dy) -> !drag(e.x(), e.y()));
+            ScreenMouseEvents.allowMouseRelease(screen).register((current, e) -> !release());
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("donutgiveaway", "hud"), (g, delta) -> hud(g));
     }
