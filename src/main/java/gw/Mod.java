@@ -46,6 +46,10 @@ public class Mod implements ClientModInitializer {
     static int mode, joinTicks, auctionTicks, gameTicks, noticeTicks, showTicks, auctionShow;
     static String playing, winner, notice = "", lastMoney = "-";
     static boolean waiting;
+    // winner check: does the winner still write in chat?
+    private static final Map<String, String> OWNER = new HashMap<>(); // IGN -> Twitch name
+    private static String check, answer;
+    private static int checkTicks;
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("donutgiveaway.properties");
     private static final String SUM = "\\$\\s?([\\d.,]+)\\s?([KMBT]?)";
     private static final Pattern GOT = Pattern.compile("(\\.?\\w{3,16}) (?:has )?(?:paid|sent) you " + SUM, Pattern.CASE_INSENSITIVE);
@@ -96,7 +100,9 @@ public class Mod implements ClientModInitializer {
                 int at = line.indexOf(" PRIVMSG #" + channel + " :");
                 if (at < 0) continue;
                 String message = line.substring(line.indexOf(" :", at) + 2);
-                Minecraft.getInstance().execute(() -> { if (twitch == socket) twitchJoin(message); });
+                int bang = line.indexOf('!');
+                String sender = line.startsWith(":") && bang > 1 && bang < at ? line.substring(1, bang) : "";
+                Minecraft.getInstance().execute(() -> { if (twitch == socket) { twitchJoin(sender, message); twitchAnswer(sender, message); } });
             }
         } catch (IOException e) {
             if (twitch == socket) twitchStatus = "Twitch: connection lost";
@@ -109,11 +115,48 @@ public class Mod implements ClientModInitializer {
         if (old != null) try { old.close(); } catch (IOException ignored) { }
     }
 
-    private static void twitchJoin(String message) {
+    private static void twitchAnswer(String sender, String message) {
+        if (check == null || answer != null) return;
+        String owner = OWNER.getOrDefault(check.toLowerCase(Locale.ROOT), check);
+        if (sender.equalsIgnoreCase(owner)) answered(message);
+    }
+
+    private static void answered(String message) {
+        answer = message;
+        sound(1.8f);
+    }
+
+    private static void winnerPanel(GuiGraphicsExtractor g) {
+        if (check == null) return;
+        float s = (float) Math.max(0.5, Math.min(2, number("scale", "1")));
+        boolean below = get("profithud", "On").equals("On") && get("profitpos", "Top left").equals("Top left");
+        int x = 6, y = below ? 52 : 6, w = 190;
+        var font = Minecraft.getInstance().font;
+        g.pose().pushMatrix();
+        g.pose().scale(s, s);
+        box(g, x, y, w, 60, answer != null ? 0xE0145A2E : 0xE0101820);
+        face(g, check, x + 6, y + 6, 24);
+        g.text(font, "WINNER", x + 36, y + 8, 0xFFFFD700);
+        g.text(font, check, x + 36, y + 20, 0xFFFFFFFF);
+        if (answer == null) {
+            g.text(font, "Type in chat! (" + checkTicks / 20 + "s)", x + 8, y + 36, 0xFFFF5555);
+            String owner = OWNER.get(check.toLowerCase(Locale.ROOT));
+            if (owner != null) g.text(font, "Twitch: " + owner, x + 8, y + 47, 0xFFAAAAAA);
+        } else {
+            g.text(font, "Still here!", x + 8, y + 36, 0xFF4ADE80);
+            g.text(font, font.plainSubstrByWidth(answer, w - 16), x + 8, y + 47, 0xFFFFFFFF);
+        }
+        g.pose().popMatrix();
+    }
+
+    private static void twitchJoin(String sender, String message) {
         if (joinTicks == 0) return;
         String cmd = get("command", "!join").trim();
         Matcher m = Pattern.compile("^\\s*" + Pattern.quote(cmd) + "\\s+(\\.?\\w{3,16})(?!\\w)", Pattern.CASE_INSENSITIVE).matcher(message);
-        if (m.find()) add(m.group(1));
+        if (m.find()) {
+            if (!sender.isEmpty()) OWNER.putIfAbsent(m.group(1).toLowerCase(Locale.ROOT), sender);
+            add(m.group(1));
+        }
     }
 
     private static void add(String name) {
@@ -244,7 +287,7 @@ public class Mod implements ClientModInitializer {
     }
 
     static void startGiveaway() {
-        testing = false; waiting = false;
+        testing = false; waiting = false; check = null; OWNER.clear();
         PLAYERS.clear(); ALIVE.clear(); playing = winner = null; showTicks = 0;
         notice = ""; noticeTicks = 0;
         joinTicks = Math.max(5, (int) number("jointime", "30")) * 20;
@@ -252,7 +295,7 @@ public class Mod implements ClientModInitializer {
     }
 
     static void startGame() {
-        joinTicks = 0; waiting = false;
+        joinTicks = 0; waiting = false; check = null;
         if (PLAYERS.isEmpty()) return;
         playing = GAMES[mode == 0 ? 1 + RANDOM.nextInt(GAMES.length - 1) : mode];
         winner = null; gameTicks = 0; showTicks = 0;
@@ -283,13 +326,18 @@ public class Mod implements ClientModInitializer {
     private static void tick() {
         Arena.tick(OUT);
         if (noticeTicks > 0) noticeTicks--;
-        if (joinTicks == 0 && twitch != null) stopTwitch();
+        if (PLAYERS.isEmpty()) check = null; // Cancel in the menu
+        if (joinTicks == 0 && !waiting && playing == null && check == null && twitch != null) stopTwitch();
+        if (check != null && answer == null) checkTicks++;
         if (animTicks > 0) {
             animTicks--;
             if (animTier == 3 && animTicks % 20 == 0) sound(1.4f);
         }
         if (auctionShow > 0) auctionShow--;
-        if (showTicks > 0 && --showTicks == 0) { playing = winner = null; }
+        if (showTicks > 0 && --showTicks == 0) {
+            check = winner; answer = null; checkTicks = 0;
+            playing = winner = null;
+        }
         if (joinTicks > 0 && --joinTicks == 0) waiting = true;
         if (auctionTicks > 0 && --auctionTicks == 0) { auctionShow = 300; sound(0.6f); }
         if (playing != null && winner != null) gameTicks++; // lets the last animation finish
@@ -308,12 +356,16 @@ public class Mod implements ClientModInitializer {
             }
             if (ALIVE.size() == 1) winner = ALIVE.get(0);
         } else if (gameTicks >= 120) winner = SLOTS.get(wheelWinner);
-        if (winner != null) { showTicks = 300; sound(1.6f); }
+        if (winner != null) { showTicks = 110; sound(1.6f); }
     }
 
     private static void read(String raw, boolean overlay) {
         String text = raw.replaceAll("§.", "").trim();
         if (!overlay) join(text);
+        if (!overlay && check != null && answer == null) { // winner writes in the Minecraft chat
+            Matcher said = Pattern.compile("(?<![\\w.])" + Pattern.quote(check) + "[^\\w\\s]{0,3}\\s?[:»>]\\s*(.+)$", Pattern.CASE_INSENSITIVE).matcher(text);
+            if (said.find()) answered(said.group(1));
+        }
         if (!text.contains("$") || text.matches(".*\\w\\s*[:»]\\s.*")) return;
         lastMoney = text;
         Matcher bal = Pattern.compile(SUM, Pattern.CASE_INSENSITIVE).matcher(text);
@@ -422,6 +474,7 @@ public class Mod implements ClientModInitializer {
         if (get("profithud", "On").equals("On"))
             panel(g, get("profitpos", "Top left"), 110,
                 start < 0 ? List.of("Profit: type /bal") : List.of("Profit: " + money(balance - start), "Balance: " + money(balance)), List.of());
+        winnerPanel(g);
         animation(g);
     }
 
