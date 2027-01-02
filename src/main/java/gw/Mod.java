@@ -49,6 +49,7 @@ public class Mod implements ClientModInitializer {
     // winner check: does the winner still write in chat?
     private static final Map<String, String> OWNER = new HashMap<>(); // IGN -> Twitch name
     private static String check, answer;
+    private static final Set<String> INGAME = new HashSet<>(); // Minecraft chat senders who already joined
     private static int checkTicks;
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("donutgiveaway.properties");
     private static final String SUM = "\\$\\s?([\\d.,]+)\\s?([KMBT]?)";
@@ -156,14 +157,15 @@ public class Mod implements ClientModInitializer {
         if (joinTicks == 0) return;
         String cmd = get("command", "!join").trim();
         Matcher m = Pattern.compile("^\\s*" + Pattern.quote(cmd) + "\\s+(\\.?\\w{3,16})(?!\\w)", Pattern.CASE_INSENSITIVE).matcher(message);
-        if (m.find()) {
-            if (!sender.isEmpty()) OWNER.putIfAbsent(m.group(1).toLowerCase(Locale.ROOT), sender);
-            add(m.group(1));
-        }
+        if (!m.find() || OWNER.containsValue(sender)) return; // one join per Twitch account
+        int before = PLAYERS.size();
+        add(m.group(1));
+        if (PLAYERS.size() > before && !sender.isEmpty()) OWNER.put(m.group(1).toLowerCase(Locale.ROOT), sender);
     }
 
     private static void add(String name) {
-        if (name.equalsIgnoreCase("IGN") || !PLAYERS.add(name)) return;
+        // "Steve" and "steve" are the same account
+        if (name.equalsIgnoreCase("IGN") || PLAYERS.stream().anyMatch(name::equalsIgnoreCase) || !PLAYERS.add(name)) return;
         notice = name + " joined!";
         noticeTicks = 60;
         sound(1.0f);
@@ -290,7 +292,7 @@ public class Mod implements ClientModInitializer {
     }
 
     static void startGiveaway() {
-        testing = false; waiting = false; check = null; OWNER.clear();
+        testing = false; waiting = false; check = null; OWNER.clear(); INGAME.clear();
         PLAYERS.clear(); ALIVE.clear(); playing = winner = null; showTicks = 0;
         notice = ""; noticeTicks = 0;
         joinTicks = Math.max(5, (int) number("jointime", "30")) * 20;
@@ -401,12 +403,13 @@ public class Mod implements ClientModInitializer {
         String cmd = get("command", "!join").trim();
         Matcher m = Pattern.compile(Pattern.quote(cmd) + "(?:\\s+(\\.?\\w{3,16}))?\\s*$", Pattern.CASE_INSENSITIVE).matcher(text);
         if (!m.find()) return;
-        String name = m.group(1);
-        if (name == null) {
-            Matcher sender = Pattern.compile("(\\.?\\w{3,16})[^\\w]*[:»>]\\s*$").matcher(text.substring(0, m.start()));
-            if (sender.find()) name = sender.group(1);
-        }
-        if (name != null) add(name);
+        Matcher sender = Pattern.compile("(\\.?\\w{3,16})[^\\w]*[:»>]\\s*$").matcher(text.substring(0, m.start()));
+        String person = sender.find() ? sender.group(1).toLowerCase(Locale.ROOT) : null;
+        String name = m.group(1) != null ? m.group(1) : person == null ? null : sender.group(1);
+        if (name == null || (person != null && INGAME.contains(person))) return; // one join per player
+        int before = PLAYERS.size();
+        add(name);
+        if (PLAYERS.size() > before && person != null) INGAME.add(person);
     }
 
     static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
