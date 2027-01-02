@@ -34,7 +34,7 @@ import net.minecraft.sounds.SoundEvents;
 public class Mod implements ClientModInitializer {
     static final String[] GAMES = {"Random", "Race", "Wheel", "Sumo", "Bomb", "Lava", "Meteor", "Slots", "Spotlight",
         "UFO", "Lightning", "Anvil", "Freeze", "Tornado", "Black Hole", "Trapdoor", "Rocket", "Balloon", "Ghost", "Saw", "Cannon",
-        "Swim", "Space", "Climb", "Ice", "Claw", "Crown", "Arrow", "Towers"};
+        "Swim", "Space", "Climb", "Ice", "Claw", "Crown", "Arrow", "Towers", "Warden", "Water Slide", "Saiyan Blast"};
     static final Set<String> PLAYERS = new LinkedHashSet<>();
     static final Properties CONFIG = new Properties();
     static final List<String> ALIVE = new ArrayList<>();
@@ -359,7 +359,7 @@ public class Mod implements ClientModInitializer {
         if (Arena.RACES.contains(playing)) {
             for (String p : ALIVE)
                 if (RACE.merge(p, RANDOM.nextDouble() * 0.02, Double::sum) >= 1) { winner = p; break; }
-        } else if (playing.equals("Sumo")) {
+        } else if (playing.equals("Sumo") || playing.equals("Warden")) { // Arena decides who is caught
             if (ALIVE.size() == 1) winner = ALIVE.get(0);
         } else if (Arena.OUTS.contains(playing)) {
             if (ALIVE.size() > 1 && gameTicks % Math.max(6, 160 / PLAYERS.size()) == 0) {
@@ -368,7 +368,7 @@ public class Mod implements ClientModInitializer {
                 sound(0.5f);
             }
             if (ALIVE.size() == 1) winner = ALIVE.get(0);
-        } else if (gameTicks >= 120) winner = SLOTS.get(wheelWinner);
+        } else if (gameTicks >= (playing.equals("Saiyan Blast") ? 420 : 120)) winner = SLOTS.get(wheelWinner);
         if (winner != null) { showTicks = 110; sound(1.6f); }
     }
 
