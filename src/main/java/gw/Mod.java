@@ -32,7 +32,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 
 public class Mod implements ClientModInitializer {
-    static final String[] GAMES = {"Random", "Race", "Wheel", "Sumo", "Bomb", "Lava", "Meteor", "Slots", "Spotlight"};
+    static final String[] GAMES = {"Random", "Race", "Wheel", "Sumo", "Bomb", "Lava", "Meteor", "Slots", "Spotlight",
+        "UFO", "Lightning", "Anvil", "Freeze", "Tornado", "Black Hole", "Trapdoor", "Rocket", "Balloon", "Ghost", "Saw", "Cannon",
+        "Swim", "Space", "Climb", "Ice", "Claw", "Crown", "Arrow", "Towers"};
     static final Set<String> PLAYERS = new LinkedHashSet<>();
     static final Properties CONFIG = new Properties();
     static final List<String> ALIVE = new ArrayList<>();
@@ -354,12 +356,12 @@ public class Mod implements ClientModInitializer {
         if (playing != null && winner != null) gameTicks++; // lets the last animation finish
         if (playing == null || winner != null || ALIVE.isEmpty()) return;
         gameTicks++;
-        if (playing.equals("Race")) {
+        if (Arena.RACES.contains(playing)) {
             for (String p : ALIVE)
                 if (RACE.merge(p, RANDOM.nextDouble() * 0.02, Double::sum) >= 1) { winner = p; break; }
         } else if (playing.equals("Sumo")) {
             if (ALIVE.size() == 1) winner = ALIVE.get(0);
-        } else if (playing.equals("Bomb") || playing.equals("Lava") || playing.equals("Meteor")) {
+        } else if (Arena.OUTS.contains(playing)) {
             if (ALIVE.size() > 1 && gameTicks % Math.max(6, 160 / PLAYERS.size()) == 0) {
                 int hit = playing.equals("Bomb") ? (gameTicks / 4) % Math.min(16, ALIVE.size()) : RANDOM.nextInt(ALIVE.size());
                 OUT.put(ALIVE.remove(hit), gameTicks);
