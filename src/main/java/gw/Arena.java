@@ -52,6 +52,10 @@ final class Arena {
     private static void init() {
         FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90;
         String g = Mod.playing;
+        if (RACES.contains(g) && Mod.ALIVE.size() > 8) { // 8 lanes, drawn once at the start
+            Collections.shuffle(Mod.ALIVE, R);
+            Mod.ALIVE.subList(8, Mod.ALIVE.size()).clear();
+        }
         if (!OUTS.contains(g)) return;
         if (Mod.ALIVE.size() > 16) { // random finalists, everyone has the same chance
             Collections.shuffle(Mod.ALIVE, R);
@@ -276,10 +280,8 @@ final class Arena {
     private static void race(GuiGraphicsExtractor g, double time) {
         List<String> runners = new ArrayList<>(Mod.ALIVE);
         runners.sort((a, b) -> Double.compare(Mod.RACE.getOrDefault(b, 0.0), Mod.RACE.getOrDefault(a, 0.0)));
-        if (runners.size() > 8) runners = runners.subList(0, 8);
         leader = Mod.winner != null ? Mod.winner : runners.get(0);
-        List<String> lanes = new ArrayList<>(runners);
-        Collections.sort(lanes); // fixed lanes, nobody jumps around
+        List<String> lanes = Mod.ALIVE; // same lane from start to finish
         String game = Mod.playing;
         if (game.equals("Climb")) { climb(g, lanes, time); return; }
         int floor = game.equals("Swim") ? 0xFF1565C0 : game.equals("Space") ? 0xFF15103A : game.equals("Ice") ? 0xFFA8DDF0 : 0xFF9C3D2E;
@@ -291,7 +293,7 @@ final class Arena {
             String p = lanes.get(i);
             double x = -112 + Math.min(1, Mod.RACE.getOrDefault(p, 0.0)) * 220;
             double swing = Mod.winner == null ? Math.sin(time * 0.9 + i * 2) : 0;
-            double z = -72 + i * 20, yaw = Math.PI / 2 - 0.5;
+            double z = -72 + i * 20, yaw = Math.PI / 2 - 0.12; // look straight along the lane
             if (game.equals("Swim")) {
                 figure(g, p, x, 3, z, yaw, 1.4, swing * 0.5, Mod.winner == null ? time * 0.6 : -2.8, true);
                 for (int k = 1; k < 5; k++) ball(g, x - k * 9, 2, z + Math.sin(time + k) * 3, 4 - k * 0.6, 0xFFBBDEFB);
