@@ -862,6 +862,20 @@ final class Arena {
                 .getOrDefault(ResolvableProfile.createUnresolved(name)).playerSkin();
         Identifier tex = skin.body().texturePath();
         int aw = String.valueOf(skin.model()).equalsIgnoreCase("slim") ? 3 : 4;
+
+        // Subtle per-frame movement makes active players feel less static.
+        // This is evaluated only while an arena figure is being drawn.
+        if (label) {
+            double animTime = System.nanoTime() / 1_000_000_000.0;
+            double phase = animTime * 7.0 + x * 0.035 + z * 0.045;
+            double gait = Math.sin(phase);
+            double idle = Math.sin(phase * 0.5 + 1.2);
+            legs += gait * 0.16;
+            arms -= gait * 0.11;
+            y += Math.abs(gait) * 0.35 + idle * 0.12;
+            tilt += idle * 0.012;
+        }
+
         int[] base = project(x, y, z);
         double k = FAR / (FAR - (z * COS + y * SIN)) * scale;
         double[] pose = {Math.sin(yaw), Math.cos(yaw), Math.sin(tilt), Math.cos(tilt), base[0], base[1], k};
