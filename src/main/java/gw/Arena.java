@@ -24,6 +24,8 @@ final class Arena {
     private static final List<String> CAST = List.of("Steve", "Alex", "Ari", "Efe", "Kai", "Makena", "Noor", "Sunny", "Zuri");
     private static final int[] CAST_SKIN = {15, 0, 10, 11, 12, 13, 14, 16, 17};
     private static int small, winTick = -1;
+    private static final Map<String, Integer> NEWS = new LinkedHashMap<>(); // who dropped out, and when
+    private static String leader = "";
     private static long tickTime, frameTime;
     private static float shrink;
     private static double radius = 90;
@@ -37,14 +39,15 @@ final class Arena {
             var source = mc.player.getLastDamageSource();
             if (source != null && source.getEntity() instanceof Player && source.getEntity() != mc.player) small = 100;
         }
-        if (Mod.playing == null) { FIGHTERS.clear(); winTick = -1; return; }
+        if (Mod.playing == null) { FIGHTERS.clear(); NEWS.clear(); winTick = -1; return; }
         if (Mod.gameTicks == 0 && Mod.winner == null) init();
         if (Mod.winner != null && winTick < 0) winTick = Mod.gameTicks;
         if (Mod.playing.equals("Sumo")) sumoTick(out);
+        for (String p : out.keySet()) NEWS.putIfAbsent(p, Mod.gameTicks);
     }
 
     private static void init() {
-        FIGHTERS.clear(); winTick = -1; radius = 90;
+        FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90;
         String g = Mod.playing;
         boolean elimination = g.equals("Sumo") || g.equals("Bomb") || g.equals("Lava") || g.equals("Meteor");
         if (!elimination) return;
@@ -126,6 +129,7 @@ final class Arena {
         scale = Math.min(w / 260.0, h / 190.0);
         camX = w / 2.0; camY = h * 0.6;
         var font = Minecraft.getInstance().font;
+        leader = "";
         if (Mod.winner != null && winTick >= 0 && Mod.gameTicks - winTick > 30) {
             winner(g, w, h, time);
         } else {
@@ -137,6 +141,15 @@ final class Arena {
                 default -> reels(g, slots, lucky, time);
             }
         }
+        ranking(g);
+        int row = 0; // small red messages, each stays for 3 seconds
+        for (var e : NEWS.entrySet())
+            if (Mod.gameTicks - e.getValue() < 60) {
+                String text = e.getKey() + " is out!";
+                int ny = h - 20 - 14 * row++;
+                g.fill(6, ny - 3, 14 + font.width(text), ny + 11, 0xD0B91C1C);
+                g.text(font, text, 10, ny, 0xFFFFFFFF);
+            }
         String title = Mod.winner != null ? "WINNER: " + Mod.winner : Mod.playing.toUpperCase(Locale.ROOT);
         g.pose().pushMatrix();
         g.pose().translate(w / 2f, 8);
@@ -148,6 +161,29 @@ final class Arena {
             g.text(font, prize, (w - font.width(prize)) / 2, 30, 0xFF4ADE80);
         }
         g.pose().popMatrix();
+    }
+
+    // leaderboard on the right side, in every game
+    private static void ranking(GuiGraphicsExtractor g) {
+        boolean race = Mod.playing.equals("Race");
+        List<String> list = new ArrayList<>(Mod.ALIVE);
+        if (race) list.sort((a, b) -> Double.compare(Mod.RACE.getOrDefault(b, 0.0), Mod.RACE.getOrDefault(a, 0.0)));
+        if (Mod.winner != null) { list.remove(Mod.winner); list.add(0, Mod.winner); }
+        int alive = list.size();
+        List<String> gone = new ArrayList<>(NEWS.keySet());
+        Collections.reverse(gone); // dropped out last = better place
+        list.addAll(gone);
+        int rows = Math.min(10, list.size()), side = g.guiWidth() - 116;
+        var font = Minecraft.getInstance().font;
+        g.fill(side, 44, side + 112, 62 + rows * 12, 0xC0101820);
+        g.text(font, "LEADERBOARD", side + 5, 48, 0xFF55FFFF);
+        for (int i = 0; i < rows; i++) {
+            String p = list.get(i);
+            boolean first = i == 0 && (race || Mod.winner != null);
+            boolean placed = race || i >= alive || first; // still fighting = no place yet
+            int color = first ? 0xFFFFD700 : NEWS.containsKey(p) ? 0xFFFF7777 : 0xFFFFFFFF;
+            g.text(font, (placed ? (i + 1) + ". " : "- ") + font.plainSubstrByWidth(p, 86), side + 5, 60 + i * 12, color);
+        }
     }
 
     private static void winner(GuiGraphicsExtractor g, int w, int h, double time) {
@@ -232,6 +268,7 @@ final class Arena {
         List<String> runners = new ArrayList<>(Mod.ALIVE);
         runners.sort((a, b) -> Double.compare(Mod.RACE.getOrDefault(b, 0.0), Mod.RACE.getOrDefault(a, 0.0)));
         if (runners.size() > 8) runners = runners.subList(0, 8);
+        leader = Mod.winner != null ? Mod.winner : runners.get(0);
         List<String> lanes = new ArrayList<>(runners);
         Collections.sort(lanes); // fixed lanes, nobody jumps around
         strip(g, -130, 130, -90, 80, -1, 0xFF9C3D2E);
@@ -358,7 +395,7 @@ final class Arena {
         if (label) {
             var font = Minecraft.getInstance().font;
             double[] head = transform(pose, 0, 36, 0, 0, 0);
-            g.text(font, name, (int) head[0] - font.width(name) / 2, (int) head[1] - 10, 0xFFFFFFFF);
+            g.text(font, name, (int) head[0] - font.width(name) / 2, (int) head[1] - 10, name.equals(leader) ? 0xFFFFD700 : 0xFFFFFFFF);
         }
     }
 
