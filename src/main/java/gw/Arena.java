@@ -19,14 +19,17 @@ final class Arena {
     }
 
     static final List<String> OUTS = List.of("Sumo", "Bomb", "Lava", "Meteor", "UFO", "Lightning", "Anvil", "Freeze",
-        "Tornado", "Black Hole", "Trapdoor", "Rocket", "Balloon", "Ghost", "Saw", "Cannon");
-    static final List<String> RACES = List.of("Race", "Swim", "Space", "Climb", "Ice");
+        "Tornado", "Black Hole", "Trapdoor", "Rocket", "Balloon", "Ghost", "Saw", "Cannon", "Warden");
+    static final List<String> RACES = List.of("Race", "Swim", "Space", "Climb", "Ice", "Water Slide");
     private static final List<Fighter> FIGHTERS = new ArrayList<>();
     private static final Random R = new Random();
     private static final double COS = Math.cos(0.45), SIN = Math.sin(0.45), FAR = 500;
     private static final List<String> CAST = List.of("Steve", "Alex", "Ari", "Efe", "Kai", "Makena", "Noor", "Sunny", "Zuri");
     private static final int[] CAST_SKIN = {15, 0, 10, 11, 12, 13, 14, 16, 17};
     private static int small, winTick = -1;
+    private static final String HERO = "wild_Andrej007";
+    private static double wx, wz, pwx, pwz, wyaw; // the warden
+    private static int texSize = 64;
     private static final Map<String, Integer> NEWS = new LinkedHashMap<>(); // who dropped out, and when
     private static String leader = "";
     private static long tickTime, frameTime;
@@ -46,11 +49,16 @@ final class Arena {
         if (Mod.gameTicks == 0 && Mod.winner == null) init();
         if (Mod.winner != null && winTick < 0) winTick = Mod.gameTicks;
         if (Mod.playing.equals("Sumo")) sumoTick(out);
+        if (Mod.playing.equals("Warden")) wardenTick(out);
+        if (Mod.playing.equals("Saiyan Blast") && Mod.winner == null) {
+            int t = Mod.gameTicks;
+            if (t == 120 || t == 180 || t == 240 || t == 255 || t == 380) Mod.sound(t < 240 ? 0.6f : t == 380 ? 1.8f : 0.5f);
+        }
         for (String p : out.keySet()) NEWS.putIfAbsent(p, Mod.gameTicks);
     }
 
     private static void init() {
-        FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90;
+        FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90; wx = pwx = 0; wz = pwz = -85;
         String g = Mod.playing;
         if (RACES.contains(g) && Mod.ALIVE.size() > 8) { // 8 lanes, drawn once at the start
             Collections.shuffle(Mod.ALIVE, R);
@@ -69,6 +77,11 @@ final class Arena {
             f.x = f.px = Math.sin(a) * 66;
             f.z = f.pz = Math.cos(a) * 66;
             f.yaw = a + Math.PI;
+            if (!g.equals("Sumo")) { // spread out instead of a circle
+                f.x = f.px = -60 + 40 * (i % 4) + R.nextInt(11) - 5;
+                f.z = f.pz = -48 + 32 * (i / 4) + R.nextInt(11) - 5;
+                f.yaw = 0;
+            }
             FIGHTERS.add(f);
         }
     }
@@ -141,6 +154,9 @@ final class Arena {
         } else {
             switch (Mod.playing) {
                 case "Race", "Swim", "Space", "Climb", "Ice" -> race(g, time);
+                case "Water Slide" -> slide(g, time);
+                case "Warden" -> ancient(g, out, time);
+                case "Saiyan Blast" -> blast(g, slots, lucky, time);
                 case "Claw", "Crown", "Arrow", "Towers" -> pick(g, slots, lucky, time);
                 case "Wheel" -> wheel(g, slots, lucky, time);
                 case "Spotlight" -> spotlight(g, slots, lucky, time);
@@ -150,7 +166,7 @@ final class Arena {
                 }
             }
         }
-        ranking(g);
+        if (!Mod.playing.equals("Saiyan Blast") || Mod.winner != null) ranking(g);
         int row = 0; // small red messages, each stays for 3 seconds
         for (var e : NEWS.entrySet())
             if (Mod.gameTicks - e.getValue() < 60) {
@@ -222,9 +238,8 @@ final class Arena {
             disc(g, 125, -30, 0xFFE25822);
             disc(g, 100, -29, 0xFFFF9A1F);
         } else {
-            disc(g, r + 3, -10, 0xFF4A3520);
-            disc(g, r + 3, 0, 0xFFFFFFFF);
-            disc(g, r, 0, sumo ? 0xFFC9A66B : 0xFF3B4252);
+            scenery(g, game);
+            platform(g, floor(game), r);
         }
         String holder = null;
         if (game.equals("Bomb") && Mod.winner == null && !Mod.ALIVE.isEmpty())
@@ -305,6 +320,258 @@ final class Arena {
                 figure(g, p, x, 0, z, yaw + Math.sin(time * 0.15 + i) * 0.5, 0.35, swing * 0.4, -1.2, true);
             } else figure(g, p, x, Math.abs(swing) * 2, z, yaw, 0, swing, -swing, true);
         }
+    }
+
+    // ---------- Minecraft blocks ----------
+    private static double[] point(double x, double y, double z) {
+        double k = FAR / (FAR - (z * COS + y * SIN)) * scale;
+        return new double[] {camX + x * k, camY - (y * COS - z * SIN) * k};
+    }
+
+    private static void quad(GuiGraphicsExtractor g, Identifier tex, double[] o, double[] a, double[] b, int shade) {
+        double ux = a[0] - o[0], uy = a[1] - o[1], vx = b[0] - o[0], vy = b[1] - o[1];
+        if (ux * vy - uy * vx <= 0) return;
+        g.pose().pushMatrix();
+        g.pose().mul(new Matrix3x2f((float) (ux / 16), (float) (uy / 16), (float) (vx / 16), (float) (vy / 16), (float) o[0], (float) o[1]));
+        g.blit(RenderPipelines.GUI_TEXTURED, tex, 0, 0, 0, 0, 16, 16, 16, 16, 16, 16, shade);
+        g.pose().popMatrix();
+    }
+
+    private static void block(GuiGraphicsExtractor g, String name, double x, double y, double z, double s) {
+        Identifier tex = Identifier.withDefaultNamespace("textures/block/" + name + ".png");
+        double a = x - s / 2, b = x + s / 2, c = z - s / 2, d = z + s / 2, t = y + s;
+        quad(g, tex, point(a, t, c), point(a, t, d), point(a, y, c), 0xFFB0B0B0);
+        quad(g, tex, point(b, t, d), point(b, t, c), point(b, y, d), 0xFFB0B0B0);
+        quad(g, tex, point(a, t, d), point(b, t, d), point(a, y, d), 0xFFCCCCCC);
+        quad(g, tex, point(a, t, c), point(b, t, c), point(a, t, d), 0xFFFFFFFF);
+    }
+
+    private static void platform(GuiGraphicsExtractor g, String name, double r) {
+        for (int z = -88; z <= 88; z += 16)
+            for (int x = -88; x <= 88; x += 16)
+                if (Math.hypot(x, z) <= r + 8) block(g, name, x, -16, z, 16);
+    }
+
+    private static String floor(String game) {
+        return switch (game) {
+            case "Sumo" -> "sandstone_top";
+            case "Bomb" -> "red_sand";
+            case "Meteor" -> "netherrack";
+            case "UFO" -> "coarse_dirt";
+            case "Lightning", "Balloon", "Tornado" -> "moss_block";
+            case "Anvil" -> "stone_bricks";
+            case "Freeze" -> "snow";
+            case "Black Hole" -> "end_stone";
+            case "Trapdoor" -> "oak_planks";
+            case "Rocket" -> "smooth_stone";
+            case "Ghost" -> "soul_sand";
+            case "Saw" -> "spruce_planks";
+            default -> "sand";
+        };
+    }
+
+    private static void scenery(GuiGraphicsExtractor g, String game) {
+        int sky = switch (game) {
+            case "Meteor", "Bomb" -> 0xFF7A1F10;
+            case "Black Hole", "UFO" -> 0xFF1A0833;
+            case "Ghost", "Lightning", "Tornado" -> 0xFF37474F;
+            default -> 0xFF64A8FF;
+        };
+        g.fillGradient(0, 0, g.guiWidth(), g.guiHeight(), sky, 0xFF101820);
+        boolean trees = floor(game).equals("moss_block") || game.equals("UFO") || game.equals("Saw");
+        String deco = game.equals("Meteor") ? "blackstone" : game.equals("Freeze") ? "packed_ice" : game.equals("Black Hole") ? "obsidian" : "cobblestone";
+        for (int i = -1; i <= 1; i++) {
+            if (i == 0) continue;
+            double x = i * 120;
+            for (int h = 0; h < 4; h++) block(g, trees ? "oak_log" : deco, x, h * 16 - 16, -70, 16);
+            if (trees)
+                for (int k = -1; k <= 1; k++) {
+                    block(g, "moss_block", x + k * 16, 48, -70, 16);
+                    if (k == 0) block(g, "moss_block", x, 64, -70, 16);
+                }
+        }
+    }
+
+    // ---------- Warden in the ancient city ----------
+    private static void wardenTick(Map<String, Integer> out) {
+        pwx = wx; pwz = wz;
+        Fighter prey = null;
+        double best = 1e9;
+        for (Fighter f : FIGHTERS) {
+            f.px = f.x; f.py = f.y; f.pz = f.z;
+            if (out.containsKey(f.name)) { f.x += f.vx; f.z += f.vz; f.vy -= 0.8; f.y = Math.max(0, f.y + f.vy); f.vx *= 0.9; f.vz *= 0.9; continue; }
+            double dx = f.x - wx, dz = f.z - wz, d = Math.hypot(dx, dz) + 0.01;
+            if (d < best) { best = d; prey = f; }
+            f.vx = f.vx * 0.85 + dx / d * 0.2 + R.nextGaussian() * 0.5 - f.x * 0.002;
+            f.vz = f.vz * 0.85 + dz / d * 0.2 + R.nextGaussian() * 0.5 - f.z * 0.002;
+            f.x = Math.max(-90, Math.min(90, f.x + f.vx));
+            f.z = Math.max(-70, Math.min(75, f.z + f.vz));
+            f.yaw = Math.atan2(f.vx, f.vz);
+        }
+        if (prey == null || Mod.winner != null || Mod.gameTicks < 40) return;
+        double speed = 1.4 + Mod.gameTicks * 0.006;
+        wyaw = Math.atan2(prey.x - wx, prey.z - wz);
+        wx += Math.sin(wyaw) * Math.min(speed, best);
+        wz += Math.cos(wyaw) * Math.min(speed, best);
+        if (best < 18 && Mod.ALIVE.size() > 1) {
+            Mod.ALIVE.remove(prey.name);
+            out.put(prey.name, Mod.gameTicks);
+            prey.vx = Math.sin(wyaw) * 7; prey.vz = Math.cos(wyaw) * 7; prey.vy = 7;
+            Mod.sound(0.5f);
+        }
+    }
+
+    private static void ancient(GuiGraphicsExtractor g, Map<String, Integer> out, double time) {
+        g.fillGradient(0, 0, g.guiWidth(), g.guiHeight(), 0xFF02080C, 0xFF07222A);
+        for (int x = -48; x <= 48; x += 16) // the portal frame
+            for (int y = 0; y <= 64; y += 16)
+                if (Math.abs(x) == 48 || y == 64) block(g, "reinforced_deepslate_side", x, y, -104, 16);
+        for (int x = -120; x <= 120; x += 80)
+            for (int y = 0; y < 48; y += 16) block(g, "deepslate_bricks", x, y, -88, 16);
+        for (int z = -80; z <= 80; z += 16)
+            for (int x = -96; x <= 96; x += 16)
+                block(g, ((x * 7 + z * 13) & 112) == 0 ? "sculk" : "deepslate_tiles", x, -16, z, 16);
+        for (int x = -120; x <= 120; x += 80) ball(g, x, 54, -88, 4 + Math.sin(time * 0.1 + x), 0xFF4DD0E1);
+        double a = Math.min(1, (System.nanoTime() - tickTime) / 50_000_000.0);
+        double mx = pwx + (wx - pwx) * a, mz = pwz + (wz - pwz) * a;
+        List<Fighter> order = new ArrayList<>(FIGHTERS);
+        order.sort((p, q) -> Double.compare(p.z, q.z));
+        boolean drawn = false;
+        for (Fighter f : order) {
+            if (!drawn && f.z > mz) { warden(g, mx, mz, time); drawn = true; }
+            double x = f.px + (f.x - f.px) * a, z = f.pz + (f.z - f.pz) * a, y = f.py + (f.y - f.py) * a;
+            double run = Math.sin(time * 1.1 + f.x);
+            if (out.containsKey(f.name)) figure(g, f.name, x, y + 3, z, f.yaw, -1.5, 0, -2.8, false);
+            else figure(g, f.name, x, y, z, f.yaw, 0.25, run, run, true);
+        }
+        if (!drawn) warden(g, mx, mz, time);
+    }
+
+    // uses the game's own warden texture
+    private static void warden(GuiGraphicsExtractor g, double x, double z, double time) {
+        Identifier tex = Identifier.withDefaultNamespace("textures/entity/warden/warden.png");
+        int[] base = project(x, 0, z);
+        double k = FAR / (FAR - z * COS) * scale * 1.15;
+        double[] pose = {Math.sin(wyaw), Math.cos(wyaw), 0, 1, base[0], base[1], k};
+        double step = Math.sin(time * 0.5) * 0.6;
+        double[][] parts = {
+            {0, 23.5, 18, 21, 11, 0, 0, 0, 0},
+            {0, 42, 16, 16, 10, 0, 32, 0, 0},
+            {-13, 20, 8, 28, 8, 44, 50, step, 34},
+            {13, 20, 8, 28, 8, 0, 58, -step, 34},
+            {-6, 6.5, 6, 13, 6, 76, 48, -step, 13},
+            {6, 6.5, 6, 13, 6, 76, 76, step, 13}
+        };
+        Arrays.sort(parts, Comparator.comparingDouble(p -> transform(pose, p[0], p[1], 0, p[7], p[8])[2]));
+        texSize = 128;
+        for (double[] p : parts) cuboid(g, tex, pose, p, 0, (int) p[5], (int) p[6]);
+        texSize = 64;
+    }
+
+    // ---------- Water slide ----------
+    private static double[] track(double p) {
+        return new double[] {Math.sin(p * Math.PI * 3) * 55, 85 * (1 - p), -75 + 140 * p};
+    }
+
+    private static void slide(GuiGraphicsExtractor g, double time) {
+        g.fillGradient(0, 0, g.guiWidth(), g.guiHeight(), 0xFF64B5F6, 0xFFB3E5FC);
+        for (int y = -16; y < 80; y += 16) block(g, "oak_planks", 0, y, -95, 16);
+        for (int x = -96; x <= 96; x += 16) block(g, "sandstone_top", x, -28, 88, 16);
+        disc(g, 60, -8, 0xFF1565C0);
+        for (int i = 0; i < 60; i++) {
+            double[] p = track(i / 60.0), q = track((i + 1) / 60.0);
+            strip(g, p[0] - 30, p[0] + 30, p[2], q[2] + 1, p[1] - 3, 0xFFFFC107);
+            strip(g, p[0] - 26, p[0] + 26, p[2], q[2] + 1, p[1] - 2, (i + (int) (time / 2)) % 5 == 0 ? 0xFFB3E5FC : 0xFF29B6F6);
+        }
+        List<String> riders = new ArrayList<>(Mod.ALIVE);
+        riders.sort(Comparator.comparingDouble(n -> Mod.RACE.getOrDefault(n, 0.0)));
+        leader = riders.get(riders.size() - 1);
+        for (String n : riders) {
+            double done = Math.min(1, Mod.RACE.getOrDefault(n, 0.0));
+            double[] p = track(done);
+            double x = p[0] + (Mod.ALIVE.indexOf(n) - 3.5) * 6;
+            figure(g, n, x, p[1] + 2, p[2], Math.cos(done * Math.PI * 3) * 0.8, -1.1, 0, -2.8, true);
+            if (Mod.winner == null)
+                for (int k = 1; k < 4; k++) ball(g, x + Math.sin(time + k * 2) * 5, p[1] + 3 + k * 2, p[2] - k * 5, 3.5 - k * 0.7, 0xCCFFFFFF);
+        }
+    }
+
+    // ---------- Saiyan Blast ----------
+    private static void say(GuiGraphicsExtractor g, String text, double x, double y, double z) {
+        var font = Minecraft.getInstance().font;
+        int[] p = project(x, y, z);
+        int half = font.width(text) / 2 + 4;
+        g.fill(p[0] - half, p[1] - 14, p[0] + half, p[1], 0xF0FFFFFF);
+        g.text(font, text, p[0] - half + 4, p[1] - 11, 0xFF101010, false);
+    }
+
+    private static void blast(GuiGraphicsExtractor g, List<String> slots, int lucky, double time) {
+        int t = Mod.gameTicks, w = g.guiWidth(), h = g.guiHeight();
+        String hero = HERO, survivor = slots.get(lucky);
+        List<String> crowd = new ArrayList<>(slots);
+        crowd.removeIf(hero::equalsIgnoreCase);
+        g.fillGradient(0, 0, w, h, t > 120 && t < 300 ? 0xFF2A1650 : 0xFF64A8FF, 0xFFBFE3FF);
+        if (t >= 300) { // close-ups: two fail to get up, the third one makes it
+            int scene = Math.min(2, (t - 300) / 40), local = t - 300 - scene * 40;
+            List<String> others = new ArrayList<>(crowd);
+            others.remove(survivor);
+            String name = scene < others.size() && scene < 2 ? others.get(scene) : survivor;
+            scale = Math.min(w / 100.0, h / 70.0);
+            camY = h * 0.8;
+            g.fillGradient(0, 0, w, h, 0xFF151515, 0xFF4E4E4E);
+            for (int x = -48; x <= 48; x += 16) block(g, "stone", x, -16, 0, 16);
+            for (int x = -40; x <= 40; x += 80) block(g, "cobblestone", x, 0, -10, 16);
+            boolean stands = scene == 2;
+            double up = stands ? Math.min(1, local / 25.0) : local < 25 ? Math.sin(local / 25.0 * Math.PI) * 0.6 : 0;
+            double shake = up > 0 && up < 1 ? Math.sin(t * 2.5) * 1.5 : 0;
+            figure(g, name, shake, (1 - up) * 3, 0, 0.5, -1.5 * (1 - up), 0, stands && up >= 1 ? -2.8 : -0.4, false);
+            say(g, stands && up >= 1 ? name + " SURVIVED!" : name, 0, 42, 0);
+            return;
+        }
+        if (t > 120 && t < 290) { camX += Math.sin(t * 2.7) * 3; camY += Math.cos(t * 3.1) * 2; }
+        for (int x = -128; x <= 128; x += 16) block(g, "moss_block", x, -16, 0, 16);
+        for (int c = 0; c < 3; c++) // the mountain
+            for (int y = 0; y < 48 + c * 24; y += 16) block(g, "stone", 96 + c * 16, y, -6, 16);
+        if (t >= 262) {
+            ball(g, 92, 24, 4, 16, 0xFF3E3E3E);
+            ball(g, 92, 24, 4, 12, 0xFF000000);
+        }
+        double rise = t < 120 ? 0 : Math.min(12, (t - 120) * 0.4);
+        if (t >= 130)
+            for (int i = 0; i < 16; i++) {
+                double flame = (time * 3 + i * 11) % 45;
+                ball(g, -90 + Math.sin(i * 2.4) * (13 - flame / 5), flame, Math.cos(i * 2.4) * 6, 5 - flame / 11, 0x99FFD600);
+            }
+        figure(g, hero, -90, rise, 0, Math.PI / 2 - 0.5, 0, 0, t >= 180 && t < 300 ? -1.6 : 0, true);
+        for (int i = 0; i < crowd.size(); i++) {
+            double x = -10 + (i % 5) * 18, z = -14 + (i / 5) * 14, y = 0, tilt = 0;
+            double arms = 0, yaw = -Math.PI / 2 + 0.5;
+            if (t >= 60 && t < 120) { y = Math.abs(Math.sin(time * 0.8 + i)) * 5; arms = -1.8; }
+            if (t >= 245) {
+                double fly = Math.min(1, (t - 245 - i % 5) / 18.0);
+                if (fly >= 1) continue;
+                if (fly > 0) { x += (92 - x) * fly; y = Math.sin(fly * Math.PI) * 15 + 20 * fly; tilt = -fly * 5; arms = -3; }
+            }
+            figure(g, crowd.get(i), x, y, z, yaw, tilt, 0, arms, false);
+        }
+        if (t >= 10 && t < 60) say(g, "You have been naughty!", -90, 46, 0);
+        if (t >= 65 && t < 120) {
+            say(g, "HAHAHA!", 10, 44, 0);
+            if (t > 85) say(g, "Sure, noob LOL", 55, 60, 0);
+        }
+        if (t >= 135 && t < 180) say(g, "SUPER SAIYAN!", -90, 58, 0);
+        if (t >= 180 && t < 240) {
+            say(g, t < 195 ? "Ka..." : t < 210 ? "Ka... me..." : t < 225 ? "Ka... me... ha..." : "Ka... me... ha... me...", -90, 58, 0);
+            ball(g, -72, 20 + rise, 6, 2 + (t - 180) / 10.0 + Math.sin(time), 0xFF40C4FF);
+            ball(g, -72, 20 + rise, 6, 1 + (t - 180) / 18.0, 0xFFFFFFFF);
+        }
+        if (t >= 240 && t < 290) {
+            say(g, "HAAAAA!", -90, 58, 0);
+            double end = -72 + Math.min(1, (t - 240) / 12.0) * 165;
+            for (double x = -72; x <= end; x += 7) ball(g, x, 20 + rise * (92 - x) / 164, 6, 13 + Math.sin(time * 2 + x), 0xCC40C4FF);
+            for (double x = -72; x <= end; x += 5) ball(g, x, 20 + rise * (92 - x) / 164, 6, 6, 0xFFFFFFFF);
+        }
+        if (t >= 288) g.fill(0, 0, w, h, 0xC0FFFFFF);
     }
 
     private static void climb(GuiGraphicsExtractor g, List<String> lanes, double time) {
@@ -610,7 +877,7 @@ final class Arena {
         if (uX * vY - uY * vX <= 0) return;
         g.pose().pushMatrix();
         g.pose().mul(new Matrix3x2f((float) (uX / w), (float) (uY / w), (float) (vX / h), (float) (vY / h), (float) o[0], (float) o[1]));
-        g.blit(RenderPipelines.GUI_TEXTURED, tex, 0, 0, u, v, w, h, w, h, 64, 64, shade);
+        g.blit(RenderPipelines.GUI_TEXTURED, tex, 0, 0, u, v, w, h, w, h, texSize, texSize, shade);
         g.pose().popMatrix();
     }
 }
