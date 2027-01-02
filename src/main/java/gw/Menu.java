@@ -116,7 +116,7 @@ public class Menu extends Screen {
             button("Test run", x + 204, top + 96, 60, () -> { Mod.testRun(); minecraft.gui.setScreen(null); });
             button("Open giveaway", x, y, 110, Mod::startGiveaway);
             button("Start now", x + 114, y, 80, () -> { Mod.startGame(); minecraft.gui.setScreen(null); });
-            button("Cancel", x + 198, y, 60, () -> { Mod.joinTicks = 0; Mod.playing = Mod.winner = null; Mod.PLAYERS.clear(); });
+            button("Cancel", x + 198, y, 60, () -> { Mod.joinTicks = 0; Mod.waiting = false; Mod.playing = Mod.winner = null; Mod.PLAYERS.clear(); });
         } else if (tab == 1) {
             cycle("Profit on screen", "profithud", ONOFF, x, top + 110);
             button("Reset", x, y, 110, () -> Mod.start = Mod.start < 0 ? -1 : Mod.balance);
