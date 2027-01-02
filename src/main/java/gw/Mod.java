@@ -116,7 +116,7 @@ public class Mod implements ClientModInitializer {
     }
 
     private static void twitchAnswer(String sender, String message) {
-        if (check == null || answer != null) return;
+        if (check == null || answer != null || checkTicks >= 400) return;
         String owner = OWNER.getOrDefault(check.toLowerCase(Locale.ROOT), check);
         if (sender.equalsIgnoreCase(owner)) answered(message);
     }
@@ -134,12 +134,15 @@ public class Mod implements ClientModInitializer {
         var font = Minecraft.getInstance().font;
         g.pose().pushMatrix();
         g.pose().scale(s, s);
-        box(g, x, y, w, 60, answer != null ? 0xE0145A2E : 0xE0101820);
+        box(g, x, y, w, 60, answer != null ? 0xE0145A2E : checkTicks >= 400 ? 0xE05A1414 : 0xE0101820);
         face(g, check, x + 6, y + 6, 24);
         g.text(font, "WINNER", x + 36, y + 8, 0xFFFFD700);
         g.text(font, check, x + 36, y + 20, 0xFFFFFFFF);
-        if (answer == null) {
-            g.text(font, "Type in chat! (" + checkTicks / 20 + "s)", x + 8, y + 36, 0xFFFF5555);
+        if (answer == null && checkTicks >= 400) {
+            g.text(font, "Didn't claim!", x + 8, y + 36, 0xFFFF5555);
+            g.text(font, testing ? "Test run finished" : "Giveaway restarts...", x + 8, y + 47, 0xFFFFFFFF);
+        } else if (answer == null) {
+            g.text(font, "Type in chat! " + (400 - checkTicks + 19) / 20 + "s", x + 8, y + 36, 0xFFFF5555);
             String owner = OWNER.get(check.toLowerCase(Locale.ROOT));
             if (owner != null) g.text(font, "Twitch: " + owner, x + 8, y + 47, 0xFFAAAAAA);
         } else {
@@ -328,7 +331,13 @@ public class Mod implements ClientModInitializer {
         if (noticeTicks > 0) noticeTicks--;
         if (PLAYERS.isEmpty()) check = null; // Cancel in the menu
         if (joinTicks == 0 && !waiting && playing == null && check == null && twitch != null) stopTwitch();
-        if (check != null && answer == null) checkTicks++;
+        if (check != null && answer == null) { // 20 seconds to claim
+            checkTicks++;
+            if (checkTicks == 400) sound(0.5f);
+            if (checkTicks >= 480) { // show "Didn't claim" for 4 seconds, then restart
+                if (testing) check = null; else startGiveaway();
+            }
+        }
         if (animTicks > 0) {
             animTicks--;
             if (animTier == 3 && animTicks % 20 == 0) sound(1.4f);
@@ -362,7 +371,7 @@ public class Mod implements ClientModInitializer {
     private static void read(String raw, boolean overlay) {
         String text = raw.replaceAll("§.", "").trim();
         if (!overlay) join(text);
-        if (!overlay && check != null && answer == null) { // winner writes in the Minecraft chat
+        if (!overlay && check != null && answer == null && checkTicks < 400) { // winner writes in the Minecraft chat
             Matcher said = Pattern.compile("(?<![\\w.])" + Pattern.quote(check) + "[^\\w\\s]{0,3}\\s?[:»>]\\s*(.+)$", Pattern.CASE_INSENSITIVE).matcher(text);
             if (said.find()) answered(said.group(1));
         }
