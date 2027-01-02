@@ -18,6 +18,9 @@ final class Arena {
         int push;
     }
 
+    static final List<String> OUTS = List.of("Sumo", "Bomb", "Lava", "Meteor", "UFO", "Lightning", "Anvil", "Freeze",
+        "Tornado", "Black Hole", "Trapdoor", "Rocket", "Balloon", "Ghost", "Saw", "Cannon");
+    static final List<String> RACES = List.of("Race", "Swim", "Space", "Climb", "Ice");
     private static final List<Fighter> FIGHTERS = new ArrayList<>();
     private static final Random R = new Random();
     private static final double COS = Math.cos(0.45), SIN = Math.sin(0.45), FAR = 500;
@@ -49,8 +52,7 @@ final class Arena {
     private static void init() {
         FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90;
         String g = Mod.playing;
-        boolean elimination = g.equals("Sumo") || g.equals("Bomb") || g.equals("Lava") || g.equals("Meteor");
-        if (!elimination) return;
+        if (!OUTS.contains(g)) return;
         if (Mod.ALIVE.size() > 16) { // random finalists, everyone has the same chance
             Collections.shuffle(Mod.ALIVE, R);
             Mod.ALIVE.subList(16, Mod.ALIVE.size()).clear();
@@ -134,11 +136,14 @@ final class Arena {
             winner(g, w, h, time);
         } else {
             switch (Mod.playing) {
-                case "Sumo", "Bomb", "Lava", "Meteor" -> elimination(g, out, time);
-                case "Race" -> race(g, time);
+                case "Race", "Swim", "Space", "Climb", "Ice" -> race(g, time);
+                case "Claw", "Crown", "Arrow", "Towers" -> pick(g, slots, lucky, time);
                 case "Wheel" -> wheel(g, slots, lucky, time);
                 case "Spotlight" -> spotlight(g, slots, lucky, time);
-                default -> reels(g, slots, lucky, time);
+                default -> {
+                    if (OUTS.contains(Mod.playing)) elimination(g, out, time);
+                    else reels(g, slots, lucky, time);
+                }
             }
         }
         ranking(g);
@@ -165,7 +170,7 @@ final class Arena {
 
     // leaderboard on the right side, in every game
     private static void ranking(GuiGraphicsExtractor g) {
-        boolean race = Mod.playing.equals("Race");
+        boolean race = RACES.contains(Mod.playing);
         List<String> list = new ArrayList<>(Mod.ALIVE);
         if (race) list.sort((a, b) -> Double.compare(Mod.RACE.getOrDefault(b, 0.0), Mod.RACE.getOrDefault(a, 0.0)));
         if (Mod.winner != null) { list.remove(Mod.winner); list.add(0, Mod.winner); }
@@ -237,6 +242,10 @@ final class Arena {
                 figure(g, f.name, f.x, y, f.z, 0, 0, age < 0 ? 0 : 1, age < 0 ? 0 : -2.8, true);
                 continue;
             }
+            if (!game.equals("Bomb") && !game.equals("Meteor")) {
+                fate(g, game, f, age, time);
+                continue;
+            }
             boolean meteor = game.equals("Meteor");
             int t = meteor ? age - 6 : age; // meteor needs 6 ticks to arrive
             if (age < 0 || t < 0) {
@@ -271,7 +280,10 @@ final class Arena {
         leader = Mod.winner != null ? Mod.winner : runners.get(0);
         List<String> lanes = new ArrayList<>(runners);
         Collections.sort(lanes); // fixed lanes, nobody jumps around
-        strip(g, -130, 130, -90, 80, -1, 0xFF9C3D2E);
+        String game = Mod.playing;
+        if (game.equals("Climb")) { climb(g, lanes, time); return; }
+        int floor = game.equals("Swim") ? 0xFF1565C0 : game.equals("Space") ? 0xFF15103A : game.equals("Ice") ? 0xFFA8DDF0 : 0xFF9C3D2E;
+        strip(g, -130, 130, -90, 80, -1, floor);
         for (int i = 0; i <= lanes.size(); i++) strip(g, -130, 130, -82 + i * 20, -81 + i * 20, 0, 0xFFFFFFFF);
         for (int k = 0; k < lanes.size() * 4; k++)
             strip(g, 104 + (k % 2) * 4, 108 + (k % 2) * 4, -82 + k * 5, -77 + k * 5, 0, 0xFFFFFFFF);
@@ -279,7 +291,169 @@ final class Arena {
             String p = lanes.get(i);
             double x = -112 + Math.min(1, Mod.RACE.getOrDefault(p, 0.0)) * 220;
             double swing = Mod.winner == null ? Math.sin(time * 0.9 + i * 2) : 0;
-            figure(g, p, x, Math.abs(swing) * 2, -72 + i * 20, Math.PI / 2 - 0.5, 0, swing, -swing, true);
+            double z = -72 + i * 20, yaw = Math.PI / 2 - 0.5;
+            if (game.equals("Swim")) {
+                figure(g, p, x, 3, z, yaw, 1.4, swing * 0.5, Mod.winner == null ? time * 0.6 : -2.8, true);
+                for (int k = 1; k < 5; k++) ball(g, x - k * 9, 2, z + Math.sin(time + k) * 3, 4 - k * 0.6, 0xFFBBDEFB);
+            } else if (game.equals("Space")) {
+                double y = 12 + Math.sin(time * 0.2 + i) * 5;
+                figure(g, p, x, y, z, yaw, 0.9, 0, -3.1, true);
+                for (int k = 1; k < 5; k++) ball(g, x - k * 8, y - k, z, 5 - k, k < 3 ? 0xFFFFEB3B : 0xFFFF5722);
+            } else if (game.equals("Ice")) {
+                figure(g, p, x, 0, z, yaw + Math.sin(time * 0.15 + i) * 0.5, 0.35, swing * 0.4, -1.2, true);
+            } else figure(g, p, x, Math.abs(swing) * 2, z, yaw, 0, swing, -swing, true);
+        }
+    }
+
+    private static void climb(GuiGraphicsExtractor g, List<String> lanes, double time) {
+        camY = g.guiHeight() * 0.78;
+        strip(g, -120, 120, -20, 20, -1, 0xFF33691E);
+        for (int i = 0; i < lanes.size(); i++) {
+            String p = lanes.get(i);
+            double x = (i - (lanes.size() - 1) / 2.0) * 28;
+            int[] top = project(x, 100, -6), bottom = project(x, 0, -6);
+            g.fill(top[0] - 8, top[1], top[0] - 6, bottom[1], 0xFF8D6E63);
+            g.fill(top[0] + 6, top[1], top[0] + 8, bottom[1], 0xFF8D6E63);
+            for (int y = top[1]; y < bottom[1]; y += 8) g.fill(top[0] - 8, y, top[0] + 8, y + 2, 0xFFA1887F);
+            double swing = Mod.winner == null ? Math.sin(time * 0.9 + i * 2) : 0;
+            figure(g, p, x, Math.min(1, Mod.RACE.getOrDefault(p, 0.0)) * 80, 0, Math.PI, 0, swing, -2.6 + swing * 0.5, true);
+        }
+    }
+
+    // the new elimination games; t = ticks since this player dropped out (-1 = still in)
+    private static void fate(GuiGraphicsExtractor g, String game, Fighter f, int t, double time) {
+        double x = f.x, z = f.z;
+        if (t < 0) { figure(g, f.name, x, 0, z, 0, 0, 0, 0, true); return; }
+        switch (game) {
+            case "UFO" -> {
+                if (t > 26) return;
+                int[] a = project(x, 95, z), b = project(x, 0, z);
+                int half = (int) (9 * scale);
+                g.fill(a[0] - half, a[1], a[0] + half, b[1], 0x5566FF99);
+                figure(g, f.name, x, t * 3.2, z, t * 0.5, 0, 0, -2.8, false);
+                for (int k = -2; k <= 2; k++) ball(g, x + k * 8, 98, z, 9 - Math.abs(k) * 2, 0xFF9E9E9E);
+                ball(g, x, 106, z, 6, 0xFF4DD0E1);
+            }
+            case "Lightning" -> {
+                if (t < 6) {
+                    int[] b = project(x, 20, z);
+                    for (int y = 0, k = 0; y < b[1]; y += 8, k++) {
+                        int px = b[0] + (k % 2 == 0 ? -5 : 5);
+                        g.fill(px - 2, y, px + 2, y + 9, 0xFFFFF176);
+                    }
+                    figure(g, f.name, x + (t % 2) * 4 - 2, 0, z, 0, 0, 0.8, -2.5, false);
+                } else if (t < 30) {
+                    ball(g, x, 3, z, 7, 0xFF212121);
+                    ball(g, x, 8 + t, z, 4, 0x99757575);
+                }
+            }
+            case "Anvil" -> {
+                double y = Math.max(0, 100 - t * 18);
+                if (y > 20) figure(g, f.name, x, 0, z, 0, 0, 0, -2.8, false);
+                if (t > 35) return;
+                strip(g, x - 11, x + 11, z - 8, z + 8, y + 2, 0xFF263238);
+                ball(g, x, y + 8, z, 7, 0xFF37474F);
+                ball(g, x - 6, y + 15, z, 6, 0xFF455A64);
+                ball(g, x + 6, y + 15, z, 6, 0xFF455A64);
+            }
+            case "Freeze" -> {
+                figure(g, f.name, x, 0, z, 0, 0, 0, -1.4, false);
+                int[] a = project(x - 12, 36, z), b = project(x + 12, 0, z);
+                g.fill(a[0], a[1], b[0], b[1], 0x7781D4FA);
+                g.fill(a[0], a[1], b[0], a[1] + 2, 0xCCFFFFFF);
+            }
+            case "Tornado" -> {
+                if (t > 28) return;
+                figure(g, f.name, x + Math.cos(t * 0.7) * t, t * 3, z + Math.sin(t * 0.7) * t, t, -t * 0.2, 0.6, -2.5, false);
+                for (int k = 0; k < 14; k++)
+                    ball(g, x + Math.cos(time * 0.8 + k) * (4 + k * 1.5), k * 6, z + Math.sin(time * 0.8 + k) * 6, 3 + k * 0.3, 0x99CFD8DC);
+            }
+            case "Black Hole" -> {
+                if (t > 22) return;
+                double k = 1 - t / 22.0;
+                ball(g, 0, 12, 0, 12 + Math.sin(time) * 2, 0xFF7B1FA2);
+                ball(g, 0, 12, 0, 9, 0xFF000000);
+                figure(g, f.name, x * k, (1 - k) * 12, z * k, t * 0.8, -t * 0.25, 0.8, -2.8, false);
+            }
+            case "Trapdoor" -> {
+                strip(g, x - 10, x + 10, z - 8, z + 8, 0, 0xFF000000);
+                if (t < 8) figure(g, f.name, x, -t * t * 0.6, z, 0, 0, 0.5, -2.8, false);
+            }
+            case "Rocket" -> {
+                if (t > 22) return;
+                double y = t * t * 0.4;
+                figure(g, f.name, x + Math.sin(t * 2) * 2, y, z, t * 0.3, 0, 0, 0.2, false);
+                for (int k = 1; k < 5; k++) ball(g, x, y - k * 7, z, 7 - k, k < 3 ? 0xFFFFEB3B : 0xFFFF5722);
+            }
+            case "Balloon" -> {
+                if (t > 35) return;
+                double y = t * 2.5, sway = Math.sin(t * 0.3) * 6;
+                figure(g, f.name, x + sway, y, z, sway * 0.1, 0, 0.3, -2.9, false);
+                ball(g, x + sway, y + 50, z, 11, 0xFFE53935);
+            }
+            case "Ghost" -> {
+                strip(g, x - 7, x + 7, z - 4, z + 4, 0, 0xFF616161);
+                ball(g, x, 8, z, 8, 0xFF9E9E9E);
+                if (t < 35) ball(g, x + Math.sin(t * 0.4) * 8, 20 + t * 3, z, 9, 0x99FFFFFF);
+            }
+            case "Saw" -> {
+                int hit = Math.max(0, t - 6);
+                if (hit < 20) figure(g, f.name, x + hit * 5, hit * 7 - hit * hit * 0.3, z, 0, -hit * 0.5, 0, -2.5, false);
+                if (t < 14) {
+                    double sx = x - 60 + t * 10;
+                    for (int k = 0; k < 8; k++) ball(g, sx + Math.cos(k * 0.79 + t) * 13, 14 + Math.sin(k * 0.79 + t) * 13, z, 3, 0xFFEEEEEE);
+                    ball(g, sx, 14, z, 11, 0xFF90A4AE);
+                }
+            }
+            default -> { // Cannon
+                if (t > 22) return;
+                double side = x < 0 ? -1 : 1;
+                figure(g, f.name, x + side * t * 9, t * 10 - t * t * 0.4, z, t * 0.4, -t * 0.7, 0.5, -3, false);
+                if (t < 10) ball(g, x, 12, z, 14 - t, 0xFFFF9800);
+            }
+        }
+    }
+
+    // Claw, Crown, Arrow, Towers: the winner is already drawn, the animation leads to them
+    private static void pick(GuiGraphicsExtractor g, List<String> slots, int lucky, double time) {
+        String game = Mod.playing;
+        int n = slots.size();
+        double part = Math.PI * 2 / n;
+        double done = Mod.winner != null ? 1 : Math.min(1, Mod.gameTicks / 120.0);
+        double ease = 1 - Math.pow(1 - done, 3);
+        int lit = (int) Math.round(ease * (n * 4 + lucky)) % n;
+        disc(g, 92, -10, 0xFF4A148C);
+        disc(g, 92, 0, 0xFF283048);
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < n; i++) order.add(i);
+        order.sort(Comparator.comparingDouble(i -> Math.cos(i * part)));
+        if (game.equals("Arrow")) {
+            double a = (Math.PI * 10 + lucky * part) * ease;
+            for (int k = 0; k < 10; k++) ball(g, Math.sin(a) * k * 5, 2, Math.cos(a) * k * 5, k == 9 ? 7 : 3, 0xFFFF5252);
+        }
+        for (int i : order) {
+            double x = Math.sin(i * part) * 74, z = Math.cos(i * part) * 70, y = 0;
+            if (game.equals("Towers")) {
+                y = (1 - done) * 45 * Math.abs(Math.sin(time * 0.12 + i * 2)) + done * (i == lucky ? 55 : 6);
+                for (double h = 0; h < y; h += 6) strip(g, x - 9, x + 9, z - 7, z + 7, h, 0xFF78909C);
+                strip(g, x - 9, x + 9, z - 7, z + 7, y, i == lucky && done >= 1 ? 0xFFFFD700 : 0xFFB0BEC5);
+            } else if (game.equals("Crown") && i == lit) y = Math.abs(Math.sin(time * 0.6)) * 8;
+            else if (game.equals("Claw") && i == lucky && Mod.winner != null) y = Math.min(30, (Mod.gameTicks - 120) * 2);
+            figure(g, slots.get(i), x, y, z, 0, 0, 0, y > 0 && !game.equals("Towers") ? -2.8 : 0, true);
+            if (game.equals("Crown") && i == lit)
+                for (int k = -2; k <= 2; k++) ball(g, x + k * 3.5, y + 44 + (k % 2 == 0 ? 3 : 0), z, 2.5, 0xFFFFD700);
+        }
+        if (game.equals("Claw")) {
+            int i = Mod.winner != null ? lucky : lit;
+            double x = Math.sin(i * part) * 74, z = Math.cos(i * part) * 70;
+            double y = 38 + (Mod.winner != null ? Math.min(30, (Mod.gameTicks - 120) * 2) : 10);
+            int[] a = project(x, y, z);
+            g.fill(a[0] - 1, 0, a[0] + 1, a[1], 0xFFCFD8DC);
+            for (int k = -1; k <= 1; k += 2) {
+                ball(g, x + k * 6, y - 2, z, 3, 0xFFB0BEC5);
+                ball(g, x + k * 9, y - 7, z, 2.5, 0xFFB0BEC5);
+            }
+            ball(g, x, y, z, 4, 0xFF90A4AE);
         }
     }
 
