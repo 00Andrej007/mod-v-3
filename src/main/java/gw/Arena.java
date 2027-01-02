@@ -30,6 +30,8 @@ final class Arena {
     private static final String HERO = "wild_Andrej007";
     private static double wx, wz, pwx, pwz, wyaw; // the warden
     private static int texSize = 64;
+    private static int swing; // warden attack
+    private static Fighter victim;
     private static final Map<String, Integer> NEWS = new LinkedHashMap<>(); // who dropped out, and when
     private static String leader = "";
     private static long tickTime, frameTime;
@@ -58,7 +60,7 @@ final class Arena {
     }
 
     private static void init() {
-        FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90; wx = pwx = 0; wz = pwz = -85;
+        FIGHTERS.clear(); NEWS.clear(); winTick = -1; radius = 90; wx = pwx = 0; wz = pwz = -85; swing = 0; victim = null;
         String g = Mod.playing;
         if (RACES.contains(g) && Mod.ALIVE.size() > 8) { // 8 lanes, drawn once at the start
             Collections.shuffle(Mod.ALIVE, R);
@@ -153,6 +155,10 @@ final class Arena {
             winner(g, w, h, time);
         } else {
             switch (Mod.playing) {
+                case "Wheel", "Spotlight", "Slots", "Claw", "Crown", "Arrow", "Towers", "Climb" -> room(g, "oak_planks", "stone_bricks", -12);
+                default -> { }
+            }
+            switch (Mod.playing) {
                 case "Race", "Swim", "Space", "Climb", "Ice" -> race(g, time);
                 case "Water Slide" -> slide(g, time);
                 case "Warden" -> ancient(g, out, time);
@@ -235,6 +241,7 @@ final class Arena {
             if (sumo && out.containsKey(f.name) && f.z < 0 && f.y > -150) drawFighter(g, f, a, time);
         double r = sumo ? radius : 88;
         if (game.equals("Lava")) {
+            room(g, "blackstone", "blackstone", -40);
             disc(g, 125, -30, 0xFFE25822);
             disc(g, 100, -29, 0xFFFF9A1F);
         } else {
@@ -299,8 +306,10 @@ final class Arena {
         List<String> lanes = Mod.ALIVE; // same lane from start to finish
         String game = Mod.playing;
         if (game.equals("Climb")) { climb(g, lanes, time); return; }
-        int floor = game.equals("Swim") ? 0xFF1565C0 : game.equals("Space") ? 0xFF15103A : game.equals("Ice") ? 0xFFA8DDF0 : 0xFF9C3D2E;
-        strip(g, -130, 130, -90, 80, -1, floor);
+        String ground = game.equals("Swim") ? "blue_concrete" : game.equals("Space") ? "obsidian" : game.equals("Ice") ? "packed_ice" : "red_sand";
+        room(g, game.equals("Space") ? "end_stone" : "moss_block", game.equals("Space") ? "obsidian" : "oak_planks", -17);
+        for (int z = -80; z <= 80; z += 16)
+            for (int x = -128; x <= 128; x += 16) block(g, ground, x, -17, z, 16);
         for (int i = 0; i <= lanes.size(); i++) strip(g, -130, 130, -82 + i * 20, -81 + i * 20, 0, 0xFFFFFFFF);
         for (int k = 0; k < lanes.size() * 4; k++)
             strip(g, 104 + (k % 2) * 4, 108 + (k % 2) * 4, -82 + k * 5, -77 + k * 5, 0, 0xFFFFFFFF);
@@ -340,10 +349,28 @@ final class Arena {
     private static void block(GuiGraphicsExtractor g, String name, double x, double y, double z, double s) {
         Identifier tex = Identifier.withDefaultNamespace("textures/block/" + name + ".png");
         double a = x - s / 2, b = x + s / 2, c = z - s / 2, d = z + s / 2, t = y + s;
-        quad(g, tex, point(a, t, c), point(a, t, d), point(a, y, c), 0xFFB0B0B0);
-        quad(g, tex, point(b, t, d), point(b, t, c), point(b, y, d), 0xFFB0B0B0);
-        quad(g, tex, point(a, t, d), point(b, t, d), point(a, y, d), 0xFFCCCCCC);
-        quad(g, tex, point(a, t, c), point(b, t, c), point(a, t, d), 0xFFFFFFFF);
+        quad(g, tex, point(a, t, c), point(a, t, d), point(a, y, c), light(z, 150));
+        quad(g, tex, point(b, t, d), point(b, t, c), point(b, y, d), light(z, 150));
+        quad(g, tex, point(a, t, d), point(b, t, d), point(a, y, d), light(z, 195));
+        quad(g, tex, point(a, t, c), point(b, t, c), point(a, t, d), light(z, 255));
+    }
+
+    // things further back are darker, which gives depth
+    private static int light(double z, int base) {
+        int v = (int) (base * Math.max(0.4, Math.min(1, 1 + (z - 40) / 280)));
+        return 0xFF000000 | v << 16 | v << 8 | v;
+    }
+
+    // a whole landscape: ground to the screen edges and a block wall or hills behind
+    private static void room(GuiGraphicsExtractor g, String ground, String wall, double y) {
+        Identifier tex = Identifier.withDefaultNamespace("textures/block/" + ground + ".png");
+        for (int z = -112; z <= 128; z += 16)
+            for (int x = -208; x <= 208; x += 16)
+                quad(g, tex, point(x - 8, y, z - 8), point(x + 8, y, z - 8), point(x - 8, y, z + 8), light(z, 255));
+        for (int x = -192; x <= 192; x += 16) {
+            int high = 2 + Math.floorMod(x / 16 * 5, 4);
+            for (int i = 0; i < high; i++) block(g, wall, x, y + i * 16, -120, 16);
+        }
     }
 
     private static void platform(GuiGraphicsExtractor g, String name, double r) {
@@ -379,6 +406,9 @@ final class Arena {
         };
         g.fillGradient(0, 0, g.guiWidth(), g.guiHeight(), sky, 0xFF101820);
         boolean trees = floor(game).equals("moss_block") || game.equals("UFO") || game.equals("Saw");
+        String land = trees ? "moss_block" : game.equals("Meteor") || game.equals("Bomb") ? "netherrack"
+            : game.equals("Freeze") ? "snow" : game.equals("Black Hole") ? "end_stone" : "coarse_dirt";
+        room(g, land, game.equals("Freeze") ? "packed_ice" : land.equals("moss_block") ? "moss_block" : land, -32);
         String deco = game.equals("Meteor") ? "blackstone" : game.equals("Freeze") ? "packed_ice" : game.equals("Black Hole") ? "obsidian" : "cobblestone";
         for (int i = -1; i <= 1; i++) {
             if (i == 0) continue;
@@ -409,29 +439,35 @@ final class Arena {
             f.yaw = Math.atan2(f.vx, f.vz);
         }
         if (prey == null || Mod.winner != null || Mod.gameTicks < 40) return;
-        double speed = 1.4 + Mod.gameTicks * 0.006;
+        if (swing > 0) {
+            swing--;
+            if (swing == 5 && victim != null && Mod.ALIVE.size() > 1) { // the moment of impact
+                Mod.ALIVE.remove(victim.name);
+                out.put(victim.name, Mod.gameTicks);
+                victim.vx = Math.sin(wyaw) * 7; victim.vz = Math.cos(wyaw) * 7; victim.vy = 8;
+                Mod.sound(0.5f);
+            }
+            return;
+        }
+        double speed = 1.6 + Mod.gameTicks * 0.006;
         wyaw = Math.atan2(prey.x - wx, prey.z - wz);
         wx += Math.sin(wyaw) * Math.min(speed, best);
         wz += Math.cos(wyaw) * Math.min(speed, best);
-        if (best < 18 && Mod.ALIVE.size() > 1) {
-            Mod.ALIVE.remove(prey.name);
-            out.put(prey.name, Mod.gameTicks);
-            prey.vx = Math.sin(wyaw) * 7; prey.vz = Math.cos(wyaw) * 7; prey.vy = 7;
-            Mod.sound(0.5f);
-        }
+        if (best < 22 && Mod.ALIVE.size() > 1) { swing = 12; victim = prey; }
     }
 
     private static void ancient(GuiGraphicsExtractor g, Map<String, Integer> out, double time) {
         g.fillGradient(0, 0, g.guiWidth(), g.guiHeight(), 0xFF02080C, 0xFF07222A);
+        room(g, "deepslate_tiles", "deepslate_bricks", 0);
         for (int x = -48; x <= 48; x += 16) // the portal frame
             for (int y = 0; y <= 64; y += 16)
                 if (Math.abs(x) == 48 || y == 64) block(g, "reinforced_deepslate_side", x, y, -104, 16);
-        for (int x = -120; x <= 120; x += 80)
-            for (int y = 0; y < 48; y += 16) block(g, "deepslate_bricks", x, y, -88, 16);
-        for (int z = -80; z <= 80; z += 16)
-            for (int x = -96; x <= 96; x += 16)
-                block(g, ((x * 7 + z * 13) & 112) == 0 ? "sculk" : "deepslate_tiles", x, -16, z, 16);
-        for (int x = -120; x <= 120; x += 80) ball(g, x, 54, -88, 4 + Math.sin(time * 0.1 + x), 0xFF4DD0E1);
+        for (int x = -120; x <= 120; x += 80) { // pillars with lamps
+            for (int y = 0; y < 48; y += 16) block(g, "polished_deepslate", x, y, -72, 16);
+            block(g, "glowstone", x, 48, -72, 10);
+        }
+        for (int i = 0; i < 14; i++)
+            block(g, "sculk_catalyst_top", (i * 67) % 192 - 96, -15.5, (i * 41) % 144 - 72, 16);
         double a = Math.min(1, (System.nanoTime() - tickTime) / 50_000_000.0);
         double mx = pwx + (wx - pwx) * a, mz = pwz + (wz - pwz) * a;
         List<Fighter> order = new ArrayList<>(FIGHTERS);
@@ -453,12 +489,14 @@ final class Arena {
         int[] base = project(x, 0, z);
         double k = FAR / (FAR - z * COS) * scale * 1.15;
         double[] pose = {Math.sin(wyaw), Math.cos(wyaw), 0, 1, base[0], base[1], k};
-        double step = Math.sin(time * 0.5) * 0.6;
+        double step = swing > 0 ? 0 : Math.sin(time * 0.5) * 0.6;
+        // attack: arms go up, slam down, come back
+        double hit = swing > 6 ? -2.9 * (12 - swing) / 5.0 : swing > 3 ? -0.5 : 0;
         double[][] parts = {
             {0, 23.5, 18, 21, 11, 0, 0, 0, 0},
             {0, 42, 16, 16, 10, 0, 32, 0, 0},
-            {-13, 20, 8, 28, 8, 44, 50, step, 34},
-            {13, 20, 8, 28, 8, 0, 58, -step, 34},
+            {-13, 20, 8, 28, 8, 44, 50, swing > 0 ? hit : step, 34},
+            {13, 20, 8, 28, 8, 0, 58, swing > 0 ? hit : -step, 34},
             {-6, 6.5, 6, 13, 6, 76, 48, -step, 13},
             {6, 6.5, 6, 13, 6, 76, 76, step, 13}
         };
@@ -466,6 +504,12 @@ final class Arena {
         texSize = 128;
         for (double[] p : parts) cuboid(g, tex, pose, p, 0, (int) p[5], (int) p[6]);
         texSize = 64;
+        if (swing > 0 && swing <= 5) // broken blocks fly around
+            for (int i = 0; i < 12; i++) {
+                double r = (6 - swing) * 7;
+                block(g, "deepslate_tiles", x + Math.sin(wyaw) * 18 + Math.cos(i * 0.52) * r, Math.sin(i * 1.7) * 8 + swing * 3,
+                    z + Math.cos(wyaw) * 18 + Math.sin(i * 0.52) * r, 5);
+            }
     }
 
     // ---------- Water slide ----------
@@ -476,7 +520,7 @@ final class Arena {
     private static void slide(GuiGraphicsExtractor g, double time) {
         g.fillGradient(0, 0, g.guiWidth(), g.guiHeight(), 0xFF64B5F6, 0xFFB3E5FC);
         for (int y = -16; y < 80; y += 16) block(g, "oak_planks", 0, y, -95, 16);
-        for (int x = -96; x <= 96; x += 16) block(g, "sandstone_top", x, -28, 88, 16);
+        room(g, "sand", "sandstone_top", -12);
         disc(g, 60, -8, 0xFF1565C0);
         for (int i = 0; i < 60; i++) {
             double[] p = track(i / 60.0), q = track((i + 1) / 60.0);
@@ -529,7 +573,7 @@ final class Arena {
             return;
         }
         if (t > 120 && t < 290) { camX += Math.sin(t * 2.7) * 3; camY += Math.cos(t * 3.1) * 2; }
-        for (int x = -128; x <= 128; x += 16) block(g, "moss_block", x, -16, 0, 16);
+        room(g, "moss_block", "moss_block", 0);
         for (int c = 0; c < 3; c++) // the mountain
             for (int y = 0; y < 48 + c * 24; y += 16) block(g, "stone", 96 + c * 16, y, -6, 16);
         if (t >= 262) {
@@ -576,7 +620,7 @@ final class Arena {
 
     private static void climb(GuiGraphicsExtractor g, List<String> lanes, double time) {
         camY = g.guiHeight() * 0.78;
-        strip(g, -120, 120, -20, 20, -1, 0xFF33691E);
+        
         for (int i = 0; i < lanes.size(); i++) {
             String p = lanes.get(i);
             double x = (i - (lanes.size() - 1) / 2.0) * 28;
